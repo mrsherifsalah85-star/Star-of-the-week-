@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QR Print Sheet — Star of the Week</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:#f1f5f9; color:#0f172a; padding:18px; }
+    .toolbar { max-width:1100px; margin:0 auto 18px; background:#fff; padding:14px; border-radius:12px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+    select, button, a.btn { padding:9px 14px; border-radius:8px; border:1px solid #cbd5e1; font-size:14px; font-weight:600; text-decoration:none; cursor:pointer; }
+    button.primary { background:#0f172a; color:#fff; border-color:#0f172a; }
+    .sheet { max-width:1100px; margin:0 auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:12px; }
+    .student-card { background:#fff; border:1px dashed #94a3b8; border-radius:10px; padding:12px; page-break-inside:avoid; }
+    .student-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; border-bottom:1px solid #e2e8f0; padding-bottom:6px; }
+    .name { font-weight:800; font-size:15px; }
+    .cls { font-size:12px; color:#475569; }
+    .codes { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; text-align:center; }
+    .code-box { border:1px solid #e2e8f0; border-radius:8px; padding:6px; display:flex; flex-direction:column; align-items:center; gap:4px; }
+    .tag { font-size:11px; font-weight:800; padding:2px 6px; border-radius:999px; }
+    .hw { background:#dbeafe; color:#1d4ed8; }
+    .cw { background:#dcfce7; color:#15803d; }
+    .bh { background:#fef3c7; color:#b45309; }
+    @media print {
+      body { background:#fff; padding:0; }
+      .toolbar { display:none; }
+      .sheet { max-width:none; gap:8px; }
+      .student-card { border:1px solid #cbd5e1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <select id="classFilter"><option value="ALL">All Classes</option></select>
+      <button class="primary" onclick="window.print()">🖨️ Print Sheet</button>
+    </div>
+    <a class="btn" href="./index.html">⬅ Back to Board</a>
+  </div>
+
+  <div class="sheet" id="sheet"></div>
+
+  <script src="./supabase-config.js"></script>
+  <script>
+    const cfg = window.APP_CONFIG;
+    const headers = {
+      "apikey": cfg.SUPABASE_PUBLISHABLE_KEY,
+      "Authorization": `Bearer ${cfg.SUPABASE_PUBLISHABLE_KEY}`
+    };
+
+    const classFilter = document.getElementById("classFilter");
+    const sheetEl = document.getElementById("sheet");
+    let students = [];
+
+    function qrUrl(studentId, type) {
+      const base = new URL("./scan.html", location.href);
+      base.searchParams.set("s", studentId);
+      base.searchParams.set("type", type);
+      return base.toString();
+    }
+
+    function render() {
+      const selected = classFilter.value;
+      const list = selected === "ALL" ? students : students.filter(s => s.class_name === selected);
+      sheetEl.innerHTML = "";
+
+      list.forEach((s, i) => {
+        const card = document.createElement("div");
+        card.className = "student-card";
+        card.innerHTML = `
+          <div class="student-head">
+            <span class="name">${s.avatar || "⭐"} ${s.full_name}</span>
+            <span class="cls">${s.class_name}</span>
+          </div>
+          <div class="codes">
+            <div class="code-box"><span class="tag hw">HW</span><div id="qr-hw-${i}"></div></div>
+            <div class="code-box"><span class="tag cw">CW</span><div id="qr-cw-${i}"></div></div>
+            <div class="code-box"><span class="tag bh">DESK / BH</span><div id="qr-bh-${i}"></div></div>
+          </div>
+        `;
+        sheetEl.appendChild(card);
+
+        [["hw", "qr-hw-"], ["cw", "qr-cw-"], ["bh", "qr-bh-"]].forEach(([type, prefix]) => {
+          new QRCode(document.getElementById(prefix + i), {
+            text: qrUrl(s.id, type),
+            width: 82,
+            height: 82,
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        });
+      });
+    }
+
+    async function init() {
+      const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/students?select=id,class_name,full_name,avatar&order=class_name,full_name`, { headers });
+      students = await res.json();
+      const classes = [...new Set(students.map(s => s.class_name))];
+      classFilter.innerHTML = `<option value="ALL">All Classes</option>` + classes.map(c => `<option value="${c}">${c}</option>`).join("");
+      classFilter.addEventListener("change", render);
+      render();
+    }
+
+    init();
+  </script>
+</body>
+</html>
