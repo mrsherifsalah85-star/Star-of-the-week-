@@ -202,6 +202,13 @@
   }
   .pin-key.fn { background: #eff6ff; color: var(--primary-dark); font-size: 1.05rem; }
 
+  .confirm-input {
+    width: 100%; max-width: 260px; padding: 10px 12px; border-radius: 10px;
+    border: 2px solid var(--border); font-size: 1rem; text-align: center; font-weight: 700;
+    margin: 12px auto; display: block; outline: none;
+  }
+  .confirm-input:focus { border-color: var(--danger); }
+
   .toast {
     position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(80px);
     background: #0f172a; color: #fff; padding: 12px 22px; border-radius: 99px;
@@ -250,6 +257,7 @@
   <div class="search-box">
     <input type="text" id="searchInput" placeholder="Search student..." oninput="renderGrid()">
     <button class="btn btn-primary teacher-only-action" onclick="refreshStudents()">↻ Sync</button>
+    <button class="btn btn-danger teacher-only-action" onclick="openResetModal()">🔄 Reset Class</button>
   </div>
 </div>
 
@@ -261,6 +269,22 @@
 </div>
 
 <div class="grid" id="studentGrid"></div>
+
+<!-- Reset Class Modal -->
+<div class="modal-backdrop" id="resetModal">
+  <div class="modal" style="max-width:410px;">
+    <h2>🔄 Reset Class Points</h2>
+    <p style="color:var(--muted);font-size:0.92rem;margin-top:6px;">
+      This will reset all points to <strong>0</strong> for <strong id="resetClassName">-</strong> only.
+    </p>
+    <input type="text" id="resetConfirmInput" class="confirm-input" placeholder="Type RESET to confirm" autocomplete="off">
+    <div id="resetError" style="color:var(--danger);font-weight:700;font-size:0.88rem;min-height:20px;margin-bottom:8px;"></div>
+    <div style="display:flex;gap:8px;justify-content:center;">
+      <button class="btn btn-danger" onclick="confirmResetClass()">Reset Now</button>
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('resetModal')">Cancel</button>
+    </div>
+  </div>
+</div>
 
 <!-- Picker Modal -->
 <div class="modal-backdrop" id="pickerModal">
@@ -342,6 +366,7 @@
   const SUPABASE_URL = cfg.SUPABASE_URL;
   const SUPABASE_KEY = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
   const RPC_NAME = cfg.RPC_NAME || 'apply_points_with_pin';
+  const RESET_RPC_NAME = cfg.RESET_RPC_NAME || 'reset_class_points_with_pin';
   const CONFIG_CLASSES = Array.isArray(cfg.CLASSES) ? cfg.CLASSES : [];
 
   const supabase = (SUPABASE_URL && SUPABASE_KEY)
@@ -521,6 +546,52 @@
     pendingAction = fn;
     openPinModal();
   }
+
+  // Reset Class (PIN-protected RPC + RESET confirmation)
+  window.openResetModal = () => {
+    if (!currentClass) {
+      showToast('Select a class first.');
+      return;
+    }
+    requireTeacherPin(() => {
+      document.getElementById('resetClassName').textContent = currentClass;
+      document.getElementById('resetConfirmInput').value = '';
+      document.getElementById('resetError').textContent = '';
+      document.getElementById('resetModal').classList.add('open');
+    });
+  };
+
+  window.confirmResetClass = async () => {
+    const typed = document.getElementById('resetConfirmInput').value.trim();
+    const errEl = document.getElementById('resetError');
+    if (typed !== 'RESET') {
+      errEl.textContent = 'Type RESET exactly to confirm.';
+      return;
+    }
+    if (!supabase || !teacherPinSession) {
+      errEl.textContent = 'Teacher PIN session missing.';
+      return;
+    }
+
+    const { data: affected, error } = await supabase.rpc(RESET_RPC_NAME, {
+      p_pin: teacherPinSession,
+      p_class_name: currentClass,
+      p_log_events: true
+    });
+
+    if (error) {
+      isLocked = true;
+      teacherPinSession = '';
+      updateLockUI();
+      errEl.textContent = error.message || 'Reset rejected by server.';
+      return;
+    }
+
+    closeModal('resetModal');
+    playMinusSound();
+    showToast(`🔄 Reset ${affected ?? 0} students in ${currentClass}`);
+    await refreshStudents();
+  };
 
   // Data loading & Realtime
   window.refreshStudents = async (options = {}) => {
