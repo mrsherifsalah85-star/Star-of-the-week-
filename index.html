@@ -273,8 +273,8 @@
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">
       <button class="btn btn-primary" onclick="spinPicker()">🔄 Spin Again</button>
-      <button class="btn btn-green teacher-only-action" onclick="awardPicked(2, 'Board Answer')">✅ Answer +2</button>
-      <button class="btn btn-amber teacher-only-action" onclick="awardPicked(1, 'Great Try')">⭐ Good Try +1</button>
+      <button class="btn btn-green teacher-only-action" onclick="awardPicked(2, 'Board Answer', 'cw')">✅ Answer +2</button>
+      <button class="btn btn-amber teacher-only-action" onclick="awardPicked(1, 'Great Try', 'class')">⭐ Good Try +1</button>
       <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('pickerModal')">Close</button>
     </div>
   </div>
@@ -431,7 +431,7 @@
     document.getElementById('liveText').textContent = text;
   }
 
-  // PIN Lock (verified server-side via RPC)
+  // PIN Lock (verified server-side via verify_teacher_pin RPC)
   function updateLockUI() {
     document.body.classList.toggle('locked-mode', isLocked);
     const btn = document.getElementById('lockToggleBtn');
@@ -470,18 +470,10 @@
       document.getElementById('pinError').textContent = 'Missing Supabase config.';
       return;
     }
-    const sample = students[0];
-    if (!sample) {
-      document.getElementById('pinError').textContent = 'No students loaded yet.';
-      return;
-    }
-    const { error } = await supabase.rpc(RPC_NAME, {
-      p_pin: pinBuffer,
-      p_student_id: sample.id,
-      p_delta: 0,
-      p_reason: 'PIN Check'
+    const { data: ok, error } = await supabase.rpc('verify_teacher_pin', {
+      p_pin: pinBuffer
     });
-    if (error) {
+    if (error || !ok) {
       playMinusSound();
       document.getElementById('pinError').textContent = '❌ Invalid PIN.';
       pinBuffer = '';
@@ -602,10 +594,10 @@
           <div class="points-badge ${s.points < 0 ? 'neg' : ''}">${s.points}</div>
         </div>
         <div class="quick-actions">
-          <button class="q-btn q-p1" onclick="applyPoints('${s.id}', 1, 'Focus / Try')">+1</button>
-          <button class="q-btn q-p2" onclick="applyPoints('${s.id}', 2, 'HW / Answer')">+2</button>
-          <button class="q-btn q-p3" onclick="applyPoints('${s.id}', 3, 'Super Star')">+3</button>
-          <button class="q-btn q-m1" onclick="applyPoints('${s.id}', -1, 'Behavior')">-1</button>
+          <button class="q-btn q-p1" onclick="applyPoints('${s.id}', 1, 'Focus / Try', 'cw')">+1</button>
+          <button class="q-btn q-p2" onclick="applyPoints('${s.id}', 2, 'HW / Answer', 'hw')">+2</button>
+          <button class="q-btn q-p3" onclick="applyPoints('${s.id}', 3, 'Super Star', 'class')">+3</button>
+          <button class="q-btn q-m1" onclick="applyPoints('${s.id}', -1, 'Behavior', 'bh')">-1</button>
         </div>
         <div class="card-footer">
           <span>${s.class_name}</span>
@@ -618,18 +610,19 @@
 
   function renderAll() { renderTabs(); renderStats(); renderGrid(); }
 
-  window.applyPoints = async (studentId, delta, reason) => {
+  window.applyPoints = async (studentId, delta, note, eventType = 'class') => {
     requireTeacherPin(async () => {
       if (!supabase) return;
       const { error } = await supabase.rpc(RPC_NAME, {
         p_pin: teacherPinSession,
         p_student_id: studentId,
+        p_event_type: eventType,
         p_delta: delta,
-        p_reason: reason
+        p_note: note
       });
       if (error) {
         isLocked = true; teacherPinSession = ''; updateLockUI();
-        showToast('❌ Rejected by server (check PIN)');
+        showToast('❌ ' + (error.message || 'Rejected by server'));
         return;
       }
       if (delta > 0) { playPlusSound(); if (delta >= 3) launchConfetti(50); }
@@ -653,9 +646,9 @@
       if (++ticks > 12) { clearInterval(iv); playPlusSound(); }
     }, 75);
   };
-  window.awardPicked = async (delta, reason) => {
+  window.awardPicked = async (delta, note, eventType = 'class') => {
     if (!pickedStudentId) return;
-    await applyPoints(pickedStudentId, delta, reason);
+    await applyPoints(pickedStudentId, delta, note, eventType);
     const s = students.find(x => x.id === pickedStudentId);
     if (s) document.getElementById('pickedPts').textContent = `Points: ${s.points}`;
     launchConfetti(60);
@@ -682,16 +675,20 @@
     const s = students.find(x => x.id === studentId);
     if (!s || !supabase) return;
     document.getElementById('logStudentTitle').textContent = `${s.avatar || '⭐'} ${s.full_name}`;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('point_events')
-      .select('delta, reason, created_at')
+      .select('delta, event_type, note, created_at')
       .eq('student_id', studentId)
       .order('created_at', { ascending: false })
       .limit(20);
     const list = document.getElementById('logList');
-    list.innerHTML = (!data || !data.length)
-      ? '<p style="text-align:center;color:var(--muted);padding:16px;">No recent activity.</p>'
-      : data.map(e => `<div class="log-item"><span><strong>${e.delta > 0 ? '+' : ''}${e.delta}</strong> — ${e.reason || ''}</span><span style="color:var(--muted);font-size:0.78rem;">${new Date(e.created_at).toLocaleString()}</span></div>`).join('');
+    if (error) {
+      list.innerHTML = `<p style="text-align:center;color:#b91c1c;padding:16px;">${error.message}</p>`;
+    } else {
+      list.innerHTML = (!data || !data.length)
+        ? '<p style="text-align:center;color:var(--muted);padding:16px;">No recent activity.</p>'
+        : data.map(e => `<div class="log-item"><span><strong>${e.delta > 0 ? '+' : ''}${e.delta}</strong> (${e.event_type || 'class'}) — ${e.note || ''}</span><span style="color:var(--muted);font-size:0.78rem;">${new Date(e.created_at).toLocaleString()}</span></div>`).join('');
+    }
     document.getElementById('logModal').classList.add('open');
   };
 
