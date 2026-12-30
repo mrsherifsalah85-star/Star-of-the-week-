@@ -349,6 +349,9 @@
     : null;
 
   let students = [];
+  let prevPointsMap = new Map();
+  let hasInitialLoad = false;
+  let lastSoundAtByStudent = new Map();
   let currentClass = CONFIG_CLASSES[0] || '';
   let isLocked = true;
   let teacherPinSession = '';
@@ -369,6 +372,12 @@
     if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     return audioCtx;
   }
+  function unlockAudioOnce() {
+    if (soundOn) getAudioCtx();
+  }
+  addEventListener('pointerdown', unlockAudioOnce, { once: true });
+  addEventListener('keydown', unlockAudioOnce, { once: true });
+
   function playTone(freq, dur, type='triangle', delay=0, peak=0.5) {
     if (!soundOn) return;
     try {
@@ -392,8 +401,23 @@
   };
   window.toggleSound = () => {
     soundOn = !soundOn;
+    if (soundOn) getAudioCtx();
     document.getElementById('soundBtn').textContent = soundOn ? '🔊 Sound ON' : '🔇 Sound OFF';
   };
+
+  function triggerDeltaSound(studentId, diff) {
+    if (!diff) return;
+    const now = Date.now();
+    const last = lastSoundAtByStudent.get(studentId) || 0;
+    if (now - last < 300) return;
+    lastSoundAtByStudent.set(studentId, now);
+    if (diff > 0) {
+      playPlusSound();
+      if (diff >= 3) launchConfetti(50);
+    } else {
+      playMinusSound();
+    }
+  }
 
   // Confetti
   const canvas = document.getElementById('confetti-canvas');
@@ -498,7 +522,8 @@
   }
 
   // Data loading & Realtime
-  window.refreshStudents = async () => {
+  window.refreshStudents = async (options = {}) => {
+    const playRemoteDiffs = Boolean(options.playRemoteDiffs && hasInitialLoad);
     if (!supabase) {
       window.__dbErr = 'Missing Supabase config';
       setLive(false, 'Config error');
@@ -517,7 +542,34 @@
       return;
     }
     window.__dbErr = '';
-    students = data || [];
+    const nextRows = data || [];
+
+    if (playRemoteDiffs) {
+      const focusId = options.focusId;
+      let diff = 0;
+      if (focusId) {
+        const nextRow = nextRows.find(r => r.id === focusId);
+        const prevPts = prevPointsMap.get(focusId);
+        if (nextRow !== undefined && prevPts !== undefined) {
+          diff = (nextRow.points || 0) - prevPts;
+        }
+      }
+      if (!diff) {
+        for (const r of nextRows) {
+          const prevPts = prevPointsMap.get(r.id);
+          if (prevPts !== undefined && (r.points || 0) !== prevPts) {
+            diff = (r.points || 0) - prevPts;
+            break;
+          }
+        }
+      }
+      if (diff) triggerDeltaSound(focusId || 'remote', diff);
+    }
+
+    students = nextRows;
+    prevPointsMap = new Map(students.map(s => [s.id, s.points || 0]));
+    hasInitialLoad = true;
+
     const classes = getAvailableClasses();
     if (!currentClass || !classes.includes(currentClass)) {
       currentClass = classes[0] || '';
@@ -625,6 +677,7 @@
         showToast('❌ ' + (error.message || 'Rejected by server'));
         return;
       }
+      lastSoundAtByStudent.set(studentId, Date.now());
       if (delta > 0) { playPlusSound(); if (delta >= 3) launchConfetti(50); }
       else playMinusSound();
       await refreshStudents();
@@ -696,14 +749,11 @@
   if (supabase) {
     supabase.channel('smartboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async (payload) => {
-        await refreshStudents();
-        const id = payload.new?.id;
+        const id = payload.new?.id || payload.old?.id;
+        await refreshStudents({ playRemoteDiffs: true, focusId: id });
         if (id) {
           const el = document.querySelector(`.student-card[data-id="${id}"]`);
           if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 900); }
-        }
-        if (payload.new && payload.old && payload.new.points > payload.old.points) {
-          playPlusSound();
         }
       })
       .subscribe((status) => {
