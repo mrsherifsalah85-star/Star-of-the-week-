@@ -6,7 +6,7 @@
   <title>Star Scanner — Teacher</title>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --accent:#22c55e; --muted:#94a3b8; }
+    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --accent:#22c55e; --amber:#f59e0b; --muted:#94a3b8; }
     * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin:0; background:var(--bg); color:var(--text); padding:16px; }
     .box { max-width:520px; margin:0 auto; background:var(--card); border-radius:16px; padding:16px; display:grid; gap:12px; }
@@ -18,6 +18,7 @@
     .deltas { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
     button { cursor:pointer; font-weight:700; border:none; }
     .btn-primary { background:var(--accent); color:#052e16; }
+    .btn-amber { background:var(--amber); color:#1e293b; }
     .btn-secondary { background:#334155; color:var(--text); }
     #reader { width:100%; min-height:220px; border-radius:12px; overflow:hidden; background:#000; }
     .status { padding:10px; border-radius:10px; background:#0f172a; font-size:14px; min-height:42px; }
@@ -63,6 +64,8 @@
       <button class="btn-secondary" onclick="sendPoints(-1)">-1</button>
     </div>
 
+    <button class="btn-amber" onclick="triggerBoardPickStar()">🎲 Pick Star on Smartboard</button>
+
     <div class="row">
       <button class="btn-secondary" id="startBtn" onclick="startCamera()">Start Camera</button>
       <button class="btn-secondary" id="stopBtn" onclick="stopCamera()">Stop Camera</button>
@@ -79,7 +82,9 @@
   </div>
 
   <script src="./supabase-config.js"></script>
-  <script>
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
     const cfg = window.APP_CONFIG || {};
     const apiKey = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
     const headers = {
@@ -88,12 +93,29 @@
       "Content-Type": "application/json"
     };
 
+    const supabase = (cfg.SUPABASE_URL && apiKey)
+      ? createClient(cfg.SUPABASE_URL, apiKey)
+      : null;
+
+    const boardChannel = supabase
+      ? supabase.channel('smartboard-live', { config: { broadcast: { ack: true } } })
+      : null;
+
+    let boardChannelReady = false;
+    if (boardChannel) {
+      boardChannel.subscribe((status) => {
+        boardChannelReady = status === 'SUBSCRIBED';
+      });
+    }
+
     const pinInput = document.getElementById("pin");
     const studentSelect = document.getElementById("studentSelect");
     const eventTypeSelect = document.getElementById("eventType");
     const noteInput = document.getElementById("note");
     const statusEl = document.getElementById("status");
     const qrFileInput = document.getElementById("qrFileInput");
+
+    let studentsCache = [];
 
     pinInput.value = localStorage.getItem("teacher_pin_cache") || "";
     pinInput.addEventListener("input", () => localStorage.setItem("teacher_pin_cache", pinInput.value));
@@ -108,8 +130,9 @@
         const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/students?select=id,class_name,full_name,points&order=class_name,full_name`, { headers });
         const rows = await res.json();
         if (!res.ok) throw new Error(rows.message || "Failed to load students");
+        studentsCache = rows;
         studentSelect.innerHTML = rows.map(s =>
-          `<option value="${s.id}">${s.class_name} — ${s.full_name} (${s.points} pts)</option>`
+          `<option value="${s.id}" data-class="${encodeURIComponent(s.class_name)}">${s.class_name} — ${s.full_name} (${s.points} pts)</option>`
         ).join("");
         applyUrlParams();
         setStatus(`Loaded ${rows.length} students. Ready.`, "ok");
@@ -161,7 +184,7 @@
       }
     }
 
-    async function sendPoints(delta) {
+    window.sendPoints = async function(delta) {
       const pin = pinInput.value.trim();
       const studentId = studentSelect.value;
       const eventType = eventTypeSelect.value;
@@ -192,13 +215,75 @@
       } catch (e) {
         setStatus("Failed: " + e.message, "err");
       }
-    }
+    };
+
+    window.triggerBoardPickStar = async function() {
+      const pin = pinInput.value.trim();
+      if (!pin) return setStatus("Enter Teacher PIN first.", "err");
+      if (!boardChannel) return setStatus("Realtime channel not configured.", "err");
+
+      // التحقق من الـ PIN قبل الإرسال للسبورة
+      try {
+        const verifyRes = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/verify_teacher_pin`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ p_pin: pin })
+        });
+        const isValid = await verifyRes.json();
+        if (!verifyRes.ok || !isValid) {
+          return setStatus("Invalid Teacher PIN.", "err");
+        }
+      } catch (e) {
+        return setStatus("PIN check failed: " + e.message, "err");
+      }
+
+      const selectedOpt = studentSelect.selectedOptions?.[0];
+      const className = selectedOpt?.dataset?.class
+        ? decodeURIComponent(selectedOpt.dataset.class)
+        : (studentsCache[0]?.class_name || "");
+
+      if (!boardChannelReady) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 1500);
+          boardChannel.subscribe((st) => {
+            if (st === 'SUBSCRIBED') {
+              boardChannelReady = true;
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+        });
+      }
+
+      // اختيار طالب عشوائي من نفس الفصل على الموبايل وإرساله للسبورة ليتزامن الدوران والنتيجة
+      const classPool = studentsCache.filter(s => s.class_name === className);
+      const pool = classPool.length ? classPool : studentsCache;
+      if (!pool.length) return setStatus("No students available.", "err");
+
+      const winner = pool[Math.floor(Math.random() * pool.length)];
+
+      const resp = await boardChannel.send({
+        type: 'broadcast',
+        event: 'pick_star',
+        payload: {
+          class_name: className,
+          winner_id: winner.id,
+          sent_at: Date.now()
+        }
+      });
+
+      if (resp === 'ok') {
+        setStatus(`🎲 Sent Pick a Star to Smartboard (${className}): ${winner.full_name}`, "ok");
+      } else {
+        setStatus("Broadcast failed. Check Smartboard is open.", "err");
+      }
+    };
 
     let scanner = null;
     let lastScanText = "";
     let lastScanAt = 0;
 
-    async function startCamera() {
+    window.startCamera = async function() {
       if (scanner) return;
       scanner = new Html5Qrcode("reader");
       try {
@@ -221,9 +306,9 @@
         scanner = null;
         setStatus("Camera error: " + e.message, "err");
       }
-    }
+    };
 
-    async function stopCamera() {
+    window.stopCamera = async function() {
       if (!scanner) return;
       try {
         await scanner.stop();
@@ -231,7 +316,7 @@
       } catch {}
       scanner = null;
       setStatus("Camera stopped.", "");
-    }
+    };
 
     qrFileInput.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
