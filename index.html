@@ -359,6 +359,7 @@
   let pendingAction = null;
   let soundOn = true;
   let pickedStudentId = null;
+  let remoteSpinInterval = null;
 
   // Web Audio
   let audioCtx, masterBus;
@@ -689,14 +690,15 @@
   window.spinPicker = () => {
     const list = getClassStudents();
     if (!list.length) return;
+    if (remoteSpinInterval) clearInterval(remoteSpinInterval);
     let ticks = 0;
-    const iv = setInterval(() => {
+    remoteSpinInterval = setInterval(() => {
       const r = list[Math.floor(Math.random() * list.length)];
       document.getElementById('pickedAvatar').textContent = r.avatar || '⭐';
       document.getElementById('pickedName').textContent = r.full_name;
       document.getElementById('pickedPts').textContent = `Points: ${r.points}`;
       pickedStudentId = r.id;
-      if (++ticks > 12) { clearInterval(iv); playPlusSound(); }
+      if (++ticks > 12) { clearInterval(remoteSpinInterval); remoteSpinInterval = null; playPlusSound(); }
     }, 75);
   };
   window.awardPicked = async (delta, note, eventType = 'class') => {
@@ -745,9 +747,11 @@
     document.getElementById('logModal').classList.add('open');
   };
 
-  // Realtime subscription
+  // Realtime subscription (DB changes + remote Pick a Star broadcast)
   if (supabase) {
-    supabase.channel('smartboard-live')
+    const channel = supabase.channel('smartboard-live');
+
+    channel
       .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async (payload) => {
         const id = payload.new?.id || payload.old?.id;
         await refreshStudents({ playRemoteDiffs: true, focusId: id });
@@ -755,6 +759,58 @@
           const el = document.querySelector(`.student-card[data-id="${id}"]`);
           if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 900); }
         }
+      })
+      .on('broadcast', { event: 'pick_star' }, async ({ payload }) => {
+        if (!payload?.winner_id) return;
+
+        document.getElementById('pickerModal').classList.add('open');
+        document.getElementById('pickedAvatar').textContent = '🎲';
+        document.getElementById('pickedName').textContent = 'Picking...';
+        document.getElementById('pickedPts').textContent = '';
+
+        if (!students.length) await refreshStudents();
+
+        let winner = students.find(s => s.id === payload.winner_id);
+        if (!winner && supabase) {
+          const { data } = await supabase
+            .from('students')
+            .select('id, class_name, full_name, avatar, points')
+            .eq('id', payload.winner_id)
+            .maybeSingle();
+          winner = data || null;
+        }
+
+        if (payload.class_name && payload.class_name !== currentClass) {
+          currentClass = payload.class_name;
+          renderAll();
+        }
+
+        const pool = getClassStudents();
+        if (remoteSpinInterval) clearInterval(remoteSpinInterval);
+
+        let ticks = 0;
+        remoteSpinInterval = setInterval(() => {
+          const r = pool.length ? pool[Math.floor(Math.random() * pool.length)] : winner;
+          if (r) {
+            document.getElementById('pickedAvatar').textContent = r.avatar || '⭐';
+            document.getElementById('pickedName').textContent = r.full_name;
+            document.getElementById('pickedPts').textContent = `Points: ${r.points ?? 0}`;
+          }
+          if (++ticks > 12) {
+            clearInterval(remoteSpinInterval);
+            remoteSpinInterval = null;
+            if (winner) {
+              pickedStudentId = winner.id;
+              document.getElementById('pickedAvatar').textContent = winner.avatar || '⭐';
+              document.getElementById('pickedName').textContent = winner.full_name;
+              document.getElementById('pickedPts').textContent = `Points: ${winner.points ?? 0}`;
+            } else {
+              document.getElementById('pickedName').textContent = 'Student not found';
+            }
+            playWinSound();
+            launchConfetti(90);
+          }
+        }, 75);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED' && !window.__dbErr) setLive(true, 'Live');
