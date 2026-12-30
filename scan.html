@@ -20,6 +20,11 @@
     .btn-primary { background:var(--accent); color:#052e16; }
     .btn-amber { background:var(--amber); color:#1e293b; }
     .btn-secondary { background:#334155; color:var(--text); }
+    .picked-banner {
+      background:#0f172a; border:1px solid #f59e0b; border-radius:12px;
+      padding:10px 12px; font-size:14px; color:#fde68a; display:none;
+    }
+    .picked-banner.show { display:block; }
     #reader { width:100%; min-height:220px; border-radius:12px; overflow:hidden; background:#000; }
     .status { padding:10px; border-radius:10px; background:#0f172a; font-size:14px; min-height:42px; }
     .ok { border:1px solid #22c55e; color:#86efac; }
@@ -65,6 +70,13 @@
     </div>
 
     <button class="btn-amber" onclick="triggerBoardPickStar()">🎲 Pick Star on Smartboard</button>
+
+    <div id="pickedBanner" class="picked-banner"></div>
+
+    <div class="row">
+      <button class="btn-primary" onclick="awardPickedStar(2, 'Board Answer', 'cw')">✅ Answer +2</button>
+      <button class="btn-amber" onclick="awardPickedStar(1, 'Great Try', 'class')">⭐ Good Try +1</button>
+    </div>
 
     <div class="row">
       <button class="btn-secondary" id="startBtn" onclick="startCamera()">Start Camera</button>
@@ -114,8 +126,10 @@
     const noteInput = document.getElementById("note");
     const statusEl = document.getElementById("status");
     const qrFileInput = document.getElementById("qrFileInput");
+    const pickedBanner = document.getElementById("pickedBanner");
 
     let studentsCache = [];
+    let lastPickedStudentId = null;
 
     pinInput.value = localStorage.getItem("teacher_pin_cache") || "";
     pinInput.addEventListener("input", () => localStorage.setItem("teacher_pin_cache", pinInput.value));
@@ -124,6 +138,23 @@
       statusEl.textContent = msg;
       statusEl.className = "status " + type;
     }
+
+    function updatePickedBanner() {
+      const targetId = lastPickedStudentId || studentSelect.value;
+      const s = studentsCache.find(x => x.id === targetId);
+      if (!s) {
+        pickedBanner.className = "picked-banner";
+        pickedBanner.textContent = "";
+        return;
+      }
+      const prefix = lastPickedStudentId ? "🎲 Picked Star:" : "Selected Student:";
+      pickedBanner.className = "picked-banner show";
+      pickedBanner.textContent = `${prefix} ${s.full_name} (${s.class_name}) — ${s.points} pts`;
+    }
+
+    studentSelect.addEventListener("change", () => {
+      updatePickedBanner();
+    });
 
     async function loadStudents() {
       try {
@@ -135,6 +166,7 @@
           `<option value="${s.id}" data-class="${encodeURIComponent(s.class_name)}">${s.class_name} — ${s.full_name} (${s.points} pts)</option>`
         ).join("");
         applyUrlParams();
+        updatePickedBanner();
         setStatus(`Loaded ${rows.length} students. Ready.`, "ok");
       } catch (e) {
         setStatus("Error: " + e.message, "err");
@@ -177,6 +209,8 @@
       }
       if (matched) {
         studentSelect.value = matched.value;
+        lastPickedStudentId = null;
+        updatePickedBanner();
         if (navigator.vibrate) navigator.vibrate(80);
         setStatus(`${sourceLabel} scanned: ${matched.textContent} (${eventTypeSelect.value.toUpperCase()}) — tap +1/+2/+3`, "ok");
       } else {
@@ -184,12 +218,8 @@
       }
     }
 
-    window.sendPoints = async function(delta) {
+    async function applyPointsToStudent(studentId, delta, eventType, note) {
       const pin = pinInput.value.trim();
-      const studentId = studentSelect.value;
-      const eventType = eventTypeSelect.value;
-      const note = noteInput.value.trim() || null;
-
       if (!pin) return setStatus("Enter Teacher PIN first.", "err");
       if (!studentId) return setStatus("Select a student first.", "err");
 
@@ -209,12 +239,28 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || data.error || "RPC failed");
         noteInput.value = "";
-        setStatus(`Updated! New total: ${data} pts (${eventType.toUpperCase()} ${delta > 0 ? "+" + delta : delta})`, "ok");
+        setStatus(`Updated! New total: ${data} pts (${note || eventType.toUpperCase()} ${delta > 0 ? "+" + delta : delta})`, "ok");
         await loadStudents();
-        studentSelect.value = studentId;
+        if ([...studentSelect.options].some(o => o.value === studentId)) {
+          studentSelect.value = studentId;
+        }
+        updatePickedBanner();
       } catch (e) {
         setStatus("Failed: " + e.message, "err");
       }
+    }
+
+    window.sendPoints = async function(delta) {
+      const studentId = studentSelect.value;
+      const eventType = eventTypeSelect.value;
+      const note = noteInput.value.trim() || null;
+      await applyPointsToStudent(studentId, delta, eventType, note);
+    };
+
+    window.awardPickedStar = async function(delta, defaultNote, eventType) {
+      const targetId = lastPickedStudentId || studentSelect.value;
+      const customNote = noteInput.value.trim();
+      await applyPointsToStudent(targetId, delta, eventType, customNote || defaultNote);
     };
 
     window.triggerBoardPickStar = async function() {
@@ -222,7 +268,6 @@
       if (!pin) return setStatus("Enter Teacher PIN first.", "err");
       if (!boardChannel) return setStatus("Realtime channel not configured.", "err");
 
-      // التحقق من الـ PIN قبل الإرسال للسبورة
       try {
         const verifyRes = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/verify_teacher_pin`, {
           method: "POST",
@@ -255,12 +300,16 @@
         });
       }
 
-      // اختيار طالب عشوائي من نفس الفصل على الموبايل وإرساله للسبورة ليتزامن الدوران والنتيجة
       const classPool = studentsCache.filter(s => s.class_name === className);
       const pool = classPool.length ? classPool : studentsCache;
       if (!pool.length) return setStatus("No students available.", "err");
 
       const winner = pool[Math.floor(Math.random() * pool.length)];
+      lastPickedStudentId = winner.id;
+      if ([...studentSelect.options].some(o => o.value === winner.id)) {
+        studentSelect.value = winner.id;
+      }
+      updatePickedBanner();
 
       const resp = await boardChannel.send({
         type: 'broadcast',
