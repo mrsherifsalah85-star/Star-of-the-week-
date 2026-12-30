@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Star of the Week — Smartboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <style>
+    :root { --bg:#0b1120; --panel:#111827; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --gold:#facc15; --accent:#22c55e; }
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); min-height:100vh; padding:20px; }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:20px; }
+    h1 { margin:0; font-size:26px; display:flex; align-items:center; gap:10px; }
+    .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    select, button, a.btn { padding:10px 14px; border-radius:10px; border:1px solid #334155; background:var(--card); color:var(--text); font-size:14px; font-weight:600; text-decoration:none; cursor:pointer; }
+    button.active { background:var(--accent); color:#052e16; border-color:var(--accent); }
+    .pill { padding:8px 12px; border-radius:999px; background:#0f172a; border:1px solid #334155; font-size:13px; color:var(--muted); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:14px; }
+    .card { background:var(--card); border:1px solid #334155; border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:8px; transition:transform .2s, border-color .2s; }
+    .card.flash { transform:scale(1.03); border-color:var(--gold); box-shadow:0 0 24px rgba(250,204,21,.28); }
+    .top { display:flex; justify-content:space-between; align-items:center; }
+    .rank { font-size:13px; color:var(--muted); font-weight:700; }
+    .avatar { font-size:28px; }
+    .name { font-size:18px; font-weight:700; }
+    .cls { font-size:12px; color:var(--muted); }
+    .pts { font-size:32px; font-weight:800; color:var(--gold); margin-top:auto; }
+    .toast { position:fixed; bottom:20px; right:20px; background:#0f172a; border:1px solid var(--gold); color:var(--text); padding:14px 18px; border-radius:14px; font-size:15px; font-weight:700; box-shadow:0 12px 30px rgba(0,0,0,.45); opacity:0; transform:translateY(12px); transition:.25s; pointer-events:none; }
+    .toast.show { opacity:1; transform:translateY(0); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⭐ Star of the Week</h1>
+    <div class="controls">
+      <select id="classFilter"><option value="ALL">All Classes</option></select>
+      <button id="soundBtn" onclick="enableSound()">🔇 Enable Sound</button>
+      <a class="btn" href="./scan.html">📷 Scanner</a>
+      <span class="pill" id="rtStatus">Connecting...</span>
+    </div>
+  </header>
+
+  <main class="grid" id="board"></main>
+  <div class="toast" id="toast"></div>
+
+  <script src="./supabase-config.js"></script>
+  <script>
+    const cfg = window.APP_CONFIG;
+    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
+
+    const boardEl = document.getElementById("board");
+    const classFilter = document.getElementById("classFilter");
+    const rtStatus = document.getElementById("rtStatus");
+    const toastEl = document.getElementById("toast");
+
+    let students = [];
+    let soundEnabled = false;
+    let audioCtx = null;
+
+    function enableSound() {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      soundEnabled = true;
+      const btn = document.getElementById("soundBtn");
+      btn.textContent = "🔊 Sound On";
+      btn.classList.add("active");
+      playChime(true);
+    }
+
+    function playChime(isPositive = true) {
+      if (!soundEnabled || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      const notes = isPositive ? [523.25, 659.25, 783.99] : [311.13, 233.08];
+      notes.forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + i * 0.09);
+        gain.gain.setValueAtTime(0.14, now + i * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.25);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(now + i * 0.09);
+        osc.stop(now + i * 0.09 + 0.26);
+      });
+    }
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove("show"), 2800);
+    }
+
+    function populateClasses() {
+      const fromDb = [...new Set(students.map(s => s.class_name))];
+      const all = [...new Set([...(cfg.CLASSES || []), ...fromDb])];
+      const current = classFilter.value;
+      classFilter.innerHTML = `<option value="ALL">All Classes</option>` +
+        all.map(c => `<option value="${c}">${c}</option>`).join("");
+      if ([...classFilter.options].some(o => o.value === current)) classFilter.value = current;
+    }
+
+    function render(highlightId = null) {
+      const selected = classFilter.value;
+      const list = (selected === "ALL" ? students : students.filter(s => s.class_name === selected))
+        .slice()
+        .sort((a, b) => b.points - a.points || a.full_name.localeCompare(b.full_name));
+
+      boardEl.innerHTML = list.map((s, idx) => `
+        <div class="card ${s.id === highlightId ? "flash" : ""}" id="card-${s.id}">
+          <div class="top">
+            <span class="rank">#${idx + 1}</span>
+            <span class="avatar">${s.avatar || "⭐"}</span>
+          </div>
+          <div class="name">${s.full_name}</div>
+          <div class="cls">${s.class_name}</div>
+          <div class="pts">${s.points} pts</div>
+        </div>
+      `).join("");
+
+      if (highlightId) {
+        setTimeout(() => document.getElementById("card-" + highlightId)?.classList.remove("flash"), 1400);
+      }
+    }
+
+    async function loadStudents() {
+      const { data, error } = await sb.from("students").select("*");
+      if (error) {
+        rtStatus.textContent = "Load error";
+        return;
+      }
+      students = data || [];
+      populateClasses();
+      render();
+    }
+
+    classFilter.addEventListener("change", () => render());
+
+    function subscribeRealtime() {
+      sb.channel("starboard-live")
+        .on("postgres_changes", { event: "*", schema: "public", table: "students" }, (payload) => {
+          const row = payload.new;
+          if (payload.eventType === "DELETE") {
+            students = students.filter(s => s.id !== payload.old.id);
+          } else if (row) {
+            const prev = students.find(s => s.id === row.id);
+            const diff = prev ? row.points - prev.points : row.points;
+            students = students.some(s => s.id === row.id)
+              ? students.map(s => s.id === row.id ? row : s)
+              : [...students, row];
+            populateClasses();
+            render(row.id);
+            if (diff > 0) {
+              playChime(true);
+              confetti({ particleCount: 55, spread: 65, origin: { y: 0.7 } });
+              showToast(`🎉 ${row.full_name} (+${diff} pts)`);
+            } else if (diff < 0) {
+              playChime(false);
+              showToast(`⚠️ ${row.full_name} (${diff} pts)`);
+            }
+          }
+        })
+        .subscribe((status) => {
+          rtStatus.textContent = status === "SUBSCRIBED" ? "🟢 Live" : status;
+        });
+    }
+
+    loadStudents();
+    subscribeRealtime();
+  </script>
+</body>
+</html>
