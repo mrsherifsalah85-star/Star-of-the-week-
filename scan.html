@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Star Scanner — Teacher</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --accent:#22c55e; --muted:#94a3b8; }
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:16px; }
+    .box { max-width:520px; margin:0 auto; background:var(--card); border-radius:16px; padding:16px; display:grid; gap:12px; }
+    h1 { margin:0; font-size:20px; }
+    label { font-size:12px; color:var(--muted); display:block; margin-bottom:4px; }
+    select, input, button { width:100%; padding:12px; border-radius:10px; border:1px solid #334155; font-size:15px; }
+    select, input { background:#0f172a; color:var(--text); }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .deltas { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    button { cursor:pointer; font-weight:700; border:none; }
+    .btn-primary { background:var(--accent); color:#052e16; }
+    .btn-secondary { background:#334155; color:var(--text); }
+    #reader { width:100%; border-radius:12px; overflow:hidden; background:#000; }
+    .status { padding:10px; border-radius:10px; background:#0f172a; font-size:14px; min-height:42px; }
+    .ok { border:1px solid #22c55e; color:#86efac; }
+    .err { border:1px solid #ef4444; color:#fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>📷 Teacher QR Scanner</h1>
+
+    <div class="row">
+      <div>
+        <label>Teacher PIN (4 digits)</label>
+        <input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="1234" />
+      </div>
+      <div>
+        <label>Event Type</label>
+        <select id="eventType">
+          <option value="hw">Homework (hw)</option>
+          <option value="cw">Classwork (cw)</option>
+          <option value="bh">Behavior (bh)</option>
+          <option value="manual">Manual (manual)</option>
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <label>Student (auto-filled on scan or pick manually)</label>
+      <select id="studentSelect"></select>
+    </div>
+
+    <div>
+      <label>Optional Note</label>
+      <input id="note" type="text" placeholder="e.g. Neat notebook" />
+    </div>
+
+    <div class="deltas">
+      <button class="btn-primary" onclick="sendPoints(1)">+1</button>
+      <button class="btn-primary" onclick="sendPoints(2)">+2</button>
+      <button class="btn-primary" onclick="sendPoints(3)">+3</button>
+      <button class="btn-secondary" onclick="sendPoints(-1)">-1</button>
+    </div>
+
+    <div class="row">
+      <button class="btn-secondary" id="startBtn" onclick="startCamera()">Start Camera</button>
+      <button class="btn-secondary" id="stopBtn" onclick="stopCamera()">Stop Camera</button>
+    </div>
+
+    <div id="reader"></div>
+    <div id="status" class="status">Loading students...</div>
+  </div>
+
+  <script src="./supabase-config.js"></script>
+  <script>
+    const cfg = window.APP_CONFIG;
+    const headers = {
+      "apikey": cfg.SUPABASE_PUBLISHABLE_KEY,
+      "Authorization": `Bearer ${cfg.SUPABASE_PUBLISHABLE_KEY}`,
+      "Content-Type": "application/json"
+    };
+
+    const pinInput = document.getElementById("pin");
+    const studentSelect = document.getElementById("studentSelect");
+    const eventTypeSelect = document.getElementById("eventType");
+    const noteInput = document.getElementById("note");
+    const statusEl = document.getElementById("status");
+
+    pinInput.value = localStorage.getItem("teacher_pin_cache") || "";
+    pinInput.addEventListener("input", () => localStorage.setItem("teacher_pin_cache", pinInput.value));
+
+    function setStatus(msg, type = "") {
+      statusEl.textContent = msg;
+      statusEl.className = "status " + type;
+    }
+
+    async function loadStudents() {
+      try {
+        const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/students?select=id,class_name,full_name,points&order=class_name,full_name`, { headers });
+        const rows = await res.json();
+        if (!res.ok) throw new Error(rows.message || "Failed to load students");
+        studentSelect.innerHTML = rows.map(s =>
+          `<option value="${s.id}">${s.class_name} — ${s.full_name} (${s.points} pts)</option>`
+        ).join("");
+        applyUrlParams();
+        setStatus(`Loaded ${rows.length} students. Ready.`, "ok");
+      } catch (e) {
+        setStatus("Error: " + e.message, "err");
+      }
+    }
+
+    function applyUrlParams() {
+      const p = new URLSearchParams(location.search);
+      const s = p.get("s") || p.get("student");
+      const t = p.get("type") || p.get("t");
+      if (s && [...studentSelect.options].some(o => o.value === s)) studentSelect.value = s;
+      if (t && ["hw","cw","bh","class","manual"].includes(t)) eventTypeSelect.value = t;
+    }
+
+    async function sendPoints(delta) {
+      const pin = pinInput.value.trim();
+      const studentId = studentSelect.value;
+      const eventType = eventTypeSelect.value;
+      const note = noteInput.value.trim() || null;
+
+      if (!pin) return setStatus("Enter Teacher PIN first.", "err");
+      if (!studentId) return setStatus("Select a student first.", "err");
+
+      setStatus("Sending...", "");
+      try {
+        const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/${cfg.RPC_NAME}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            p_pin: pin,
+            p_student_id: studentId,
+            p_event_type: eventType,
+            p_delta: delta,
+            p_note: note
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || data.error || "RPC failed");
+        noteInput.value = "";
+        setStatus(`Updated! New total: ${data} pts (${eventType.toUpperCase()} ${delta > 0 ? "+" + delta : delta})`, "ok");
+        await loadStudents();
+        studentSelect.value = studentId;
+      } catch (e) {
+        setStatus("Failed: " + e.message, "err");
+      }
+    }
+
+    let scanner = null;
+    async function startCamera() {
+      if (scanner) return;
+      scanner = new Html5Qrcode("reader");
+      try {
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => {
+            try {
+              const url = decodedText.startsWith("http") ? new URL(decodedText) : new URL(decodedText, location.origin);
+              const sid = url.searchParams.get("s") || url.searchParams.get("student") || decodedText;
+              const et = url.searchParams.get("type") || url.searchParams.get("t");
+              if ([...studentSelect.options].some(o => o.value === sid)) studentSelect.value = sid;
+              if (et && ["hw","cw","bh","class","manual"].includes(et)) eventTypeSelect.value = et;
+              setStatus(`Scanned ${eventTypeSelect.value.toUpperCase()} — tap +1 / +2 / +3`, "ok");
+            } catch {
+              setStatus("QR read: " + decodedText, "");
+            }
+          }
+        );
+      } catch (e) {
+        setStatus("Camera error: " + e.message, "err");
+      }
+    }
+
+    async function stopCamera() {
+      if (!scanner) return;
+      await scanner.stop();
+      await scanner.clear();
+      scanner = null;
+      setStatus("Camera stopped.", "");
+    }
+
+    loadStudents();
+  </script>
+</body>
+</html>
