@@ -1,172 +1,674 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Star of the Week — Smartboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
-  <style>
-    :root { --bg:#0b1120; --panel:#111827; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --gold:#facc15; --accent:#22c55e; }
-    * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin:0; background:var(--bg); color:var(--text); min-height:100vh; padding:20px; }
-    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:20px; }
-    h1 { margin:0; font-size:26px; display:flex; align-items:center; gap:10px; }
-    .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-    select, button, a.btn { padding:10px 14px; border-radius:10px; border:1px solid #334155; background:var(--card); color:var(--text); font-size:14px; font-weight:600; text-decoration:none; cursor:pointer; }
-    button.active { background:var(--accent); color:#052e16; border-color:var(--accent); }
-    .pill { padding:8px 12px; border-radius:999px; background:#0f172a; border:1px solid #334155; font-size:13px; color:var(--muted); }
-    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:14px; }
-    .card { background:var(--card); border:1px solid #334155; border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:8px; transition:transform .2s, border-color .2s; }
-    .card.flash { transform:scale(1.03); border-color:var(--gold); box-shadow:0 0 24px rgba(250,204,21,.28); }
-    .top { display:flex; justify-content:space-between; align-items:center; }
-    .rank { font-size:13px; color:var(--muted); font-weight:700; }
-    .avatar { font-size:28px; }
-    .name { font-size:18px; font-weight:700; }
-    .cls { font-size:12px; color:var(--muted); }
-    .pts { font-size:32px; font-weight:800; color:var(--gold); margin-top:auto; }
-    .toast { position:fixed; bottom:20px; right:20px; background:#0f172a; border:1px solid var(--gold); color:var(--text); padding:14px 18px; border-radius:14px; font-size:15px; font-weight:700; box-shadow:0 12px 30px rgba(0,0,0,.45); opacity:0; transform:translateY(12px); transition:.25s; pointer-events:none; }
-    .toast.show { opacity:1; transform:translateY(0); }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Star of the Week — Live Smartboard</title>
+<style>
+  :root {
+    --bg: #f4f7fc;
+    --card: #ffffff;
+    --primary: #2b59c3;
+    --primary-dark: #1d3f8f;
+    --accent: #f59e0b;
+    --success: #10b981;
+    --danger: #ef4444;
+    --text: #1e293b;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+  body { background: var(--bg); color: var(--text); min-height: 100vh; padding-bottom: 40px; }
+
+  header {
+    background: linear-gradient(135deg, #1d3f8f 0%, #2b59c3 60%, #3b82f6 100%);
+    color: #fff;
+    padding: 16px 24px;
+    box-shadow: 0 4px 16px rgba(29,63,143,0.18);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .header-top {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; max-width: 1400px; margin: 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-icon {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: rgba(255,255,255,0.18);
+    display: grid; place-items: center; font-size: 24px;
+  }
+  .brand h1 { font-size: 1.35rem; font-weight: 800; letter-spacing: 0.3px; }
+  .brand p { font-size: 0.82rem; opacity: 0.92; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .live-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(16,185,129,0.22); border: 1px solid rgba(255,255,255,0.35);
+    padding: 2px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
+  .live-pill.err .live-dot { background: #f87171; }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn {
+    border: none; border-radius: 10px; padding: 9px 14px; font-weight: 700;
+    font-size: 0.88rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: transform 0.12s, opacity 0.15s; text-decoration: none;
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn-amber { background: var(--accent); color: #1e293b; }
+  .btn-green { background: var(--success); color: #fff; }
+  .btn-white { background: rgba(255,255,255,0.95); color: var(--primary-dark); }
+  .btn-ghost { background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.28); }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-lock { background: #dc2626; color: #fff; }
+  .btn-unlock { background: #10b981; color: #fff; }
+
+  .lock-banner {
+    background: #fef2f2; color: #991b1b; border-bottom: 2px solid #fecaca;
+    text-align: center; padding: 7px 12px; font-size: 0.86rem; font-weight: 700;
+    display: none;
+  }
+  body.locked-mode .lock-banner { display: block; }
+  body.locked-mode .q-btn,
+  body.locked-mode .teacher-only-action { opacity: 0.48; }
+
+  .tabs-wrap {
+    max-width: 1400px; margin: 16px auto 0; padding: 0 20px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab {
+    background: #fff; color: var(--muted); border: 2px solid var(--border);
+    padding: 9px 16px; border-radius: 12px; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+  }
+  .tab.active {
+    background: var(--primary); color: #fff; border-color: var(--primary);
+    box-shadow: 0 4px 12px rgba(43,89,195,0.25);
+  }
+  .tab .badge { background: rgba(0,0,0,0.08); padding: 2px 7px; border-radius: 99px; font-size: 0.78rem; margin-left: 6px; }
+  .tab.active .badge { background: rgba(255,255,255,0.25); color: #fff; }
+
+  .search-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .search-box input {
+    padding: 9px 14px; border-radius: 10px; border: 2px solid var(--border);
+    font-size: 0.9rem; width: 220px; outline: none; background: #fff;
+  }
+  .search-box input:focus { border-color: var(--primary); }
+
+  .stats-bar {
+    max-width: 1400px; margin: 14px auto; padding: 0 20px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;
+  }
+  .stat-card {
+    background: #fff; border-radius: 14px; padding: 14px 18px;
+    border: 1px solid var(--border); display: flex; align-items: center; gap: 12px;
+    box-shadow: 0 2px 6px rgba(15,23,42,0.04);
+  }
+  .stat-icon { font-size: 1.7rem; }
+  .stat-label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+  .stat-val { font-size: 1.25rem; font-weight: 800; }
+
+  .grid {
+    max-width: 1400px; margin: 16px auto 0; padding: 0 20px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 14px;
+  }
+  .student-card {
+    background: var(--card); border-radius: var(--radius); padding: 14px;
+    border: 2px solid var(--border); box-shadow: 0 3px 10px rgba(15,23,42,0.04);
+    display: flex; flex-direction: column; gap: 10px; transition: transform 0.15s, border-color 0.15s;
+  }
+  .student-card.top-1 { border-color: #f59e0b; background: linear-gradient(180deg, #fffbeb 0%, #ffffff 45%); }
+  .student-card.top-2 { border-color: #94a3b8; }
+  .student-card.top-3 { border-color: #d97706; }
+  .student-card.flash { border-color: #10b981; box-shadow: 0 0 0 4px rgba(16,185,129,0.22); }
+
+  .card-top { display: flex; align-items: center; gap: 12px; }
+  .avatar {
+    width: 48px; height: 48px; border-radius: 14px; flex-shrink: 0;
+    display: grid; place-items: center; font-size: 1.65rem;
+    background: #eff6ff; border: 2px solid #dbeafe;
+  }
+  .student-info { flex: 1; min-width: 0; }
+  .student-name { font-weight: 800; font-size: 0.95rem; line-height: 1.25; }
+  .student-rank { font-size: 0.76rem; color: var(--muted); font-weight: 700; margin-top: 2px; }
+
+  .points-badge {
+    font-size: 1.35rem; font-weight: 900; color: var(--primary-dark);
+    background: #eff6ff; border: 2px solid #bfdbfe;
+    min-width: 46px; height: 46px; border-radius: 12px;
+    display: grid; place-items: center; padding: 0 8px;
+  }
+  .points-badge.neg { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+
+  .quick-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .q-btn { border: none; border-radius: 9px; padding: 8px 4px; font-weight: 800; font-size: 0.85rem; cursor: pointer; }
+  .q-p1 { background: #dcfce7; color: #166534; }
+  .q-p2 { background: #bbf7d0; color: #14532d; }
+  .q-p3 { background: #fef3c7; color: #92400e; }
+  .q-m1 { background: #fee2e2; color: #991b1b; }
+
+  .card-footer {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.75rem; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 7px;
+  }
+  .mini-link { background: none; border: none; color: var(--primary); font-weight: 700; cursor: pointer; font-size: 0.76rem; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15,23,42,0.62);
+    display: none; align-items: center; justify-content: center; z-index: 300; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: #fff; border-radius: 20px; width: 100%; max-width: 560px;
+    padding: 24px; box-shadow: 0 24px 60px rgba(15,23,42,0.28); text-align: center;
+    max-height: 90vh; overflow-y: auto;
+  }
+  .picked-box {
+    margin: 18px 0; padding: 26px 16px; border-radius: 18px;
+    background: linear-gradient(135deg, #eff6ff, #fef9c3); border: 3px solid var(--accent);
+  }
+  .picked-avatar { font-size: 4rem; line-height: 1.1; }
+  .picked-name { font-size: 1.6rem; font-weight: 900; margin-top: 8px; color: var(--primary-dark); }
+  .picked-pts { font-size: 1rem; color: var(--muted); margin-top: 4px; font-weight: 700; }
+
+  .podium { display: flex; align-items: flex-end; justify-content: center; gap: 12px; margin: 22px 0 12px; min-height: 220px; }
+  .podium-col { flex: 1; max-width: 155px; display: flex; flex-direction: column; align-items: center; }
+  .podium-name { font-weight: 800; font-size: 0.92rem; margin: 6px 0 2px; }
+  .podium-pts { font-weight: 700; font-size: 0.85rem; color: var(--muted); margin-bottom: 8px; }
+  .podium-block { width: 100%; border-radius: 14px 14px 6px 6px; color: #fff; font-weight: 900; font-size: 1.5rem; display: grid; place-items: center; }
+  .p1 .podium-block { height: 125px; background: linear-gradient(180deg, #f59e0b, #d97706); }
+  .p2 .podium-block { height: 95px; background: linear-gradient(180deg, #94a3b8, #64748b); }
+  .p3 .podium-block { height: 70px; background: linear-gradient(180deg, #fb923c, #c2410c); }
+
+  .pin-display {
+    font-size: 2rem; font-weight: 900; letter-spacing: 12px;
+    background: #f1f5f9; border: 2px solid var(--border); border-radius: 14px;
+    padding: 12px 18px; margin: 14px auto; width: 220px; text-align: center; color: var(--primary-dark);
+  }
+  .pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 240px; margin: 0 auto 14px; }
+  .pin-key {
+    background: #f8fafc; border: 2px solid var(--border); border-radius: 12px;
+    padding: 14px 0; font-size: 1.35rem; font-weight: 800; cursor: pointer;
+  }
+  .pin-key.fn { background: #eff6ff; color: var(--primary-dark); font-size: 1.05rem; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: #0f172a; color: #fff; padding: 12px 22px; border-radius: 99px;
+    font-weight: 700; font-size: 0.95rem; z-index: 400; opacity: 0; transition: all 0.25s ease;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+  #confetti-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 500; }
+  .log-list { text-align: left; margin-top: 12px; max-height: 240px; overflow-y: auto; }
+  .log-item { padding: 8px 10px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; font-size: 0.88rem; }
+</style>
 </head>
-<body>
-  <header>
-    <h1>⭐ Star of the Week</h1>
-    <div class="controls">
-      <select id="classFilter"><option value="ALL">All Classes</option></select>
-      <button id="soundBtn" onclick="enableSound()">🔇 Enable Sound</button>
-      <a class="btn" href="./scan.html">📷 Scanner</a>
-      <span class="pill" id="rtStatus">Connecting...</span>
+<body class="locked-mode">
+
+<canvas id="confetti-canvas"></canvas>
+
+<header>
+  <div class="header-top">
+    <div class="brand">
+      <div class="brand-icon">⭐</div>
+      <div>
+        <h1>Star of the Week</h1>
+        <p>
+          <span>Live Smartboard — Mr. Sherif</span>
+          <span class="live-pill" id="livePill"><span class="live-dot"></span><span id="liveText">Connecting...</span></span>
+        </p>
+      </div>
     </div>
-  </header>
+    <div class="toolbar">
+      <button class="btn btn-amber" onclick="openPicker()">🎲 Pick a Star</button>
+      <button class="btn btn-white" onclick="openPodium()">🏆 Winners</button>
+      <button class="btn btn-ghost" onclick="toggleSound()" id="soundBtn">🔊 Sound ON</button>
+      <a class="btn btn-ghost" href="scan.html">📷 Scanner</a>
+      <a class="btn btn-ghost" href="qr-sheet.html">🖨️ QR Sheet</a>
+      <button class="btn btn-lock" id="lockToggleBtn" onclick="handleLockButton()">🔒 Locked</button>
+    </div>
+  </div>
+</header>
 
-  <main class="grid" id="board"></main>
-  <div class="toast" id="toast"></div>
+<div class="lock-banner">
+  🔒 Smartboard Protected (View-Only Mode) — Students cannot edit points. Enter Teacher PIN to unlock controls.
+</div>
 
-  <script src="./supabase-config.js"></script>
-  <script>
-    const cfg = window.APP_CONFIG;
-    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY);
+<div class="tabs-wrap">
+  <div class="tabs" id="classTabs"></div>
+  <div class="search-box">
+    <input type="text" id="searchInput" placeholder="Search student..." oninput="renderGrid()">
+    <button class="btn btn-primary teacher-only-action" onclick="refreshStudents()">↻ Sync</button>
+  </div>
+</div>
 
-    const boardEl = document.getElementById("board");
-    const classFilter = document.getElementById("classFilter");
-    const rtStatus = document.getElementById("rtStatus");
-    const toastEl = document.getElementById("toast");
+<div class="stats-bar">
+  <div class="stat-card"><div class="stat-icon">🏫</div><div><div class="stat-label">Current Class</div><div class="stat-val" id="statClass">-</div></div></div>
+  <div class="stat-card"><div class="stat-icon">👥</div><div><div class="stat-label">Students</div><div class="stat-val" id="statCount">0</div></div></div>
+  <div class="stat-card"><div class="stat-icon">👑</div><div><div class="stat-label">Current Leader</div><div class="stat-val" id="statLeader">-</div></div></div>
+  <div class="stat-card"><div class="stat-icon">✨</div><div><div class="stat-label">Total Class Points</div><div class="stat-val" id="statTotal">0</div></div></div>
+</div>
 
-    let students = [];
-    let soundEnabled = false;
-    let audioCtx = null;
+<div class="grid" id="studentGrid"></div>
 
-    function enableSound() {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      soundEnabled = true;
-      const btn = document.getElementById("soundBtn");
-      btn.textContent = "🔊 Sound On";
-      btn.classList.add("active");
-      playChime(true);
+<!-- Picker Modal -->
+<div class="modal-backdrop" id="pickerModal">
+  <div class="modal">
+    <h2>🎲 Pick a Star!</h2>
+    <div class="picked-box">
+      <div class="picked-avatar" id="pickedAvatar">🎯</div>
+      <div class="picked-name" id="pickedName">Ready?</div>
+      <div class="picked-pts" id="pickedPts"></div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">
+      <button class="btn btn-primary" onclick="spinPicker()">🔄 Spin Again</button>
+      <button class="btn btn-green teacher-only-action" onclick="awardPicked(2, 'Board Answer')">✅ Answer +2</button>
+      <button class="btn btn-amber teacher-only-action" onclick="awardPicked(1, 'Great Try')">⭐ Good Try +1</button>
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('pickerModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Podium Modal -->
+<div class="modal-backdrop" id="podiumModal">
+  <div class="modal">
+    <h2>🏆 Star of the Week!</h2>
+    <p style="color:var(--muted);font-size:0.9rem;" id="podiumClassLabel"></p>
+    <div class="podium" id="podiumArea"></div>
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:16px;">
+      <button class="btn btn-amber" onclick="launchConfetti(180); playWinSound();">🎊 Celebrate!</button>
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('podiumModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- History Modal -->
+<div class="modal-backdrop" id="logModal">
+  <div class="modal">
+    <h2 id="logStudentTitle">Recent Activity</h2>
+    <div class="log-list" id="logList"></div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('logModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- PIN Modal -->
+<div class="modal-backdrop" id="pinModal">
+  <div class="modal" style="max-width:360px;">
+    <h2>🔒 Teacher PIN Required</h2>
+    <p style="color:var(--muted);font-size:0.9rem;">Enter your Teacher PIN to unlock smartboard controls.</p>
+    <div class="pin-display" id="pinDisplay">○○○○</div>
+    <div class="pin-pad">
+      <button class="pin-key" onclick="pinPress('1')">1</button>
+      <button class="pin-key" onclick="pinPress('2')">2</button>
+      <button class="pin-key" onclick="pinPress('3')">3</button>
+      <button class="pin-key" onclick="pinPress('4')">4</button>
+      <button class="pin-key" onclick="pinPress('5')">5</button>
+      <button class="pin-key" onclick="pinPress('6')">6</button>
+      <button class="pin-key" onclick="pinPress('7')">7</button>
+      <button class="pin-key" onclick="pinPress('8')">8</button>
+      <button class="pin-key" onclick="pinPress('9')">9</button>
+      <button class="pin-key fn" onclick="pinClear()">Clear</button>
+      <button class="pin-key" onclick="pinPress('0')">0</button>
+      <button class="pin-key fn" onclick="pinBack()">⌫</button>
+    </div>
+    <div id="pinError" style="color:var(--danger);font-weight:700;font-size:0.88rem;min-height:20px;margin-bottom:8px;"></div>
+    <div style="display:flex;gap:8px;justify-content:center;">
+      <button class="btn btn-primary" onclick="pinSubmit()">Unlock</button>
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('pinModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+  import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  let students = [];
+  let currentClass = '';
+  let isLocked = true;
+  let teacherPinSession = '';
+  let pinBuffer = '';
+  let pendingAction = null;
+  let soundOn = true;
+  let pickedStudentId = null;
+
+  // Web Audio
+  let audioCtx, masterBus;
+  function getAudioCtx() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterBus = audioCtx.createGain();
+      masterBus.gain.setValueAtTime(1.6, audioCtx.currentTime);
+      masterBus.connect(audioCtx.destination);
     }
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+  function playTone(freq, dur, type='triangle', delay=0, peak=0.5) {
+    if (!soundOn) return;
+    try {
+      const ctx = getAudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      const t0 = ctx.currentTime + delay;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(gain); gain.connect(masterBus);
+      osc.start(t0); osc.stop(t0 + dur + 0.02);
+    } catch {}
+  }
+  window.playPlusSound = () => { playTone(587.33, 0.14, 'triangle', 0, 0.6); playTone(880, 0.22, 'triangle', 0.08, 0.65); };
+  window.playMinusSound = () => { playTone(240, 0.16, 'sawtooth', 0, 0.25); playTone(170, 0.22, 'sine', 0.1, 0.3); };
+  window.playWinSound = () => {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => playTone(f, i === 3 ? 0.45 : 0.18, 'triangle', i * 0.13, 0.75));
+  };
+  window.toggleSound = () => {
+    soundOn = !soundOn;
+    document.getElementById('soundBtn').textContent = soundOn ? '🔊 Sound ON' : '🔇 Sound OFF';
+  };
 
-    function playChime(isPositive = true) {
-      if (!soundEnabled || !audioCtx) return;
-      const now = audioCtx.currentTime;
-      const notes = isPositive ? [523.25, 659.25, 783.99] : [311.13, 233.08];
-      notes.forEach((freq, i) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, now + i * 0.09);
-        gain.gain.setValueAtTime(0.14, now + i * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.25);
-        osc.connect(gain).connect(audioCtx.destination);
-        osc.start(now + i * 0.09);
-        osc.stop(now + i * 0.09 + 0.26);
+  // Confetti
+  const canvas = document.getElementById('confetti-canvas');
+  const ctxC = canvas.getContext('2d');
+  let particles = [];
+  const resize = () => { canvas.width = innerWidth; canvas.height = innerHeight; };
+  addEventListener('resize', resize); resize();
+  window.launchConfetti = (count = 80) => {
+    const colors = ['#f59e0b','#10b981','#3b82f6','#ef4444','#a855f7','#ec4899'];
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: Math.random() * canvas.width, y: -10 - Math.random() * 80,
+        r: 4 + Math.random() * 6, color: colors[Math.floor(Math.random() * colors.length)],
+        vx: -3 + Math.random() * 6, vy: 3 + Math.random() * 5, life: 100 + Math.random() * 60
       });
     }
+  };
+  (function loop() {
+    ctxC.clearRect(0, 0, canvas.width, canvas.height);
+    particles = particles.filter(p => p.life > 0);
+    particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.life--; ctxC.fillStyle = p.color; ctxC.fillRect(p.x, p.y, p.r, p.r * 0.6); });
+    requestAnimationFrame(loop);
+  })();
 
-    function showToast(msg) {
-      toastEl.textContent = msg;
-      toastEl.classList.add("show");
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => toastEl.classList.remove("show"), 2800);
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2400);
+  }
+  window.closeModal = (id) => document.getElementById(id).classList.remove('open');
+
+  function setLive(ok, text) {
+    const pill = document.getElementById('livePill');
+    pill.classList.toggle('err', !ok);
+    document.getElementById('liveText').textContent = text;
+  }
+
+  // PIN Lock (verified server-side via RPC)
+  function updateLockUI() {
+    document.body.classList.toggle('locked-mode', isLocked);
+    const btn = document.getElementById('lockToggleBtn');
+    btn.textContent = isLocked ? '🔒 Locked' : '🔓 Unlocked';
+    btn.className = isLocked ? 'btn btn-lock' : 'btn btn-unlock';
+  }
+  window.handleLockButton = () => {
+    if (!isLocked) {
+      isLocked = true;
+      teacherPinSession = '';
+      updateLockUI();
+      showToast('🔒 Smartboard locked');
+      return;
     }
-
-    function populateClasses() {
-      const fromDb = [...new Set(students.map(s => s.class_name))];
-      const all = [...new Set([...(cfg.CLASSES || []), ...fromDb])];
-      const current = classFilter.value;
-      classFilter.innerHTML = `<option value="ALL">All Classes</option>` +
-        all.map(c => `<option value="${c}">${c}</option>`).join("");
-      if ([...classFilter.options].some(o => o.value === current)) classFilter.value = current;
+    pendingAction = null;
+    openPinModal();
+  };
+  function openPinModal() {
+    pinBuffer = '';
+    document.getElementById('pinError').textContent = '';
+    renderPin();
+    document.getElementById('pinModal').classList.add('open');
+  }
+  function renderPin() {
+    document.getElementById('pinDisplay').textContent = '●'.repeat(pinBuffer.length) + '○'.repeat(4 - pinBuffer.length);
+  }
+  window.pinPress = (d) => { if (pinBuffer.length < 4) { pinBuffer += d; renderPin(); } };
+  window.pinBack = () => { pinBuffer = pinBuffer.slice(0, -1); renderPin(); };
+  window.pinClear = () => { pinBuffer = ''; document.getElementById('pinError').textContent = ''; renderPin(); };
+  window.pinSubmit = async () => {
+    if (pinBuffer.length !== 4) {
+      document.getElementById('pinError').textContent = 'Enter 4 digits.';
+      return;
     }
+    // Verify PIN against Supabase RPC using a 0-point no-op or test student
+    const sample = students[0];
+    if (!sample) return;
+    const { error } = await supabase.rpc('apply_points_with_pin', {
+      p_pin: pinBuffer,
+      p_student_id: sample.id,
+      p_delta: 0,
+      p_reason: 'PIN Check'
+    });
+    if (error) {
+      playMinusSound();
+      document.getElementById('pinError').textContent = '❌ Invalid PIN.';
+      pinBuffer = '';
+      renderPin();
+      return;
+    }
+    teacherPinSession = pinBuffer;
+    isLocked = false;
+    updateLockUI();
+    closeModal('pinModal');
+    showToast('🔓 Teacher mode unlocked');
+    playPlusSound();
+    if (typeof pendingAction === 'function') {
+      const fn = pendingAction; pendingAction = null; fn();
+    }
+  };
 
-    function render(highlightId = null) {
-      const selected = classFilter.value;
-      const list = (selected === "ALL" ? students : students.filter(s => s.class_name === selected))
-        .slice()
-        .sort((a, b) => b.points - a.points || a.full_name.localeCompare(b.full_name));
+  async function requireTeacherPin(fn) {
+    if (!isLocked && teacherPinSession) { fn(); return; }
+    pendingAction = fn;
+    openPinModal();
+  }
 
-      boardEl.innerHTML = list.map((s, idx) => `
-        <div class="card ${s.id === highlightId ? "flash" : ""}" id="card-${s.id}">
-          <div class="top">
-            <span class="rank">#${idx + 1}</span>
-            <span class="avatar">${s.avatar || "⭐"}</span>
+  // Data loading & Realtime
+  window.refreshStudents = async () => {
+    const { data, error } = await supabase
+      .from('students')
+      .select('id, class_name, full_name, avatar, points')
+      .order('class_name').order('full_name');
+    if (error) {
+      setLive(false, 'Load error');
+      return;
+    }
+    students = data || [];
+    const classes = [...new Set(students.map(s => s.class_name))];
+    if (!currentClass || !classes.includes(currentClass)) {
+      currentClass = classes[0] || '';
+    }
+    setLive(true, 'Live');
+    renderAll();
+  };
+
+  function getClassStudents() {
+    return students.filter(s => s.class_name === currentClass);
+  }
+  function getSorted() {
+    return [...getClassStudents()].sort((a, b) => b.points - a.points);
+  }
+
+  function renderTabs() {
+    const wrap = document.getElementById('classTabs');
+    const classes = [...new Set(students.map(s => s.class_name))];
+    wrap.innerHTML = '';
+    classes.forEach(cls => {
+      const count = students.filter(s => s.class_name === cls).length;
+      const btn = document.createElement('button');
+      btn.className = 'tab' + (cls === currentClass ? ' active' : '');
+      btn.innerHTML = `${cls} <span class="badge">${count}</span>`;
+      btn.onclick = () => { currentClass = cls; renderAll(); };
+      wrap.appendChild(btn);
+    });
+  }
+
+  function renderStats() {
+    const list = getClassStudents();
+    const sorted = getSorted();
+    const total = list.reduce((acc, s) => acc + (s.points || 0), 0);
+    document.getElementById('statClass').textContent = currentClass ? currentClass.split(' ')[0] : '-';
+    document.getElementById('statCount').textContent = list.length;
+    document.getElementById('statLeader').textContent = (sorted[0] && sorted[0].points > 0) ? sorted[0].full_name.split(' ')[0] : '—';
+    document.getElementById('statTotal').textContent = total;
+  }
+
+  window.renderGrid = () => {
+    const grid = document.getElementById('studentGrid');
+    const q = document.getElementById('searchInput').value.trim().toLowerCase();
+    const sorted = getSorted();
+    const rankMap = {};
+    sorted.forEach((s, i) => rankMap[s.id] = i + 1);
+
+    grid.innerHTML = '';
+    getClassStudents()
+      .filter(s => s.full_name.toLowerCase().includes(q))
+      .forEach(s => {
+        const rank = rankMap[s.id];
+        const isTop = s.points > 0 && rank <= 3;
+        const crown = s.points > 0 ? (rank === 1 ? '👑 ' : rank === 2 ? '🥈 ' : rank === 3 ? '🥉 ' : '') : '';
+        const card = document.createElement('div');
+        card.className = 'student-card' + (isTop ? ` top-${rank}` : '');
+        card.dataset.id = s.id;
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="avatar">${s.avatar || '⭐'}</div>
+            <div class="student-info">
+              <div class="student-name">${crown}${s.full_name}</div>
+              <div class="student-rank">Rank #${rank}</div>
+            </div>
+            <div class="points-badge ${s.points < 0 ? 'neg' : ''}">${s.points}</div>
           </div>
-          <div class="name">${s.full_name}</div>
-          <div class="cls">${s.class_name}</div>
-          <div class="pts">${s.points} pts</div>
-        </div>
-      `).join("");
+          <div class="quick-actions">
+            <button class="q-btn q-p1" onclick="applyPoints('${s.id}', 1, 'Focus / Try')">+1</button>
+            <button class="q-btn q-p2" onclick="applyPoints('${s.id}', 2, 'HW / Answer')">+2</button>
+            <button class="q-btn q-p3" onclick="applyPoints('${s.id}', 3, 'Super Star')">+3</button>
+            <button class="q-btn q-m1" onclick="applyPoints('${s.id}', -1, 'Behavior')">-1</button>
+          </div>
+          <div class="card-footer">
+            <span>${s.class_name}</span>
+            <button class="mini-link" onclick="openLog('${s.id}')">History</button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+  };
 
-      if (highlightId) {
-        setTimeout(() => document.getElementById("card-" + highlightId)?.classList.remove("flash"), 1400);
-      }
-    }
+  function renderAll() { renderTabs(); renderStats(); renderGrid(); }
 
-    async function loadStudents() {
-      const { data, error } = await sb.from("students").select("*");
+  window.applyPoints = async (studentId, delta, reason) => {
+    requireTeacherPin(async () => {
+      const { error } = await supabase.rpc('apply_points_with_pin', {
+        p_pin: teacherPinSession,
+        p_student_id: studentId,
+        p_delta: delta,
+        p_reason: reason
+      });
       if (error) {
-        rtStatus.textContent = "Load error";
+        isLocked = true; teacherPinSession = ''; updateLockUI();
+        showToast('❌ Rejected by server (check PIN)');
         return;
       }
-      students = data || [];
-      populateClasses();
-      render();
-    }
+      if (delta > 0) { playPlusSound(); if (delta >= 3) launchConfetti(50); }
+      else playMinusSound();
+      await refreshStudents();
+    });
+  };
 
-    classFilter.addEventListener("change", () => render());
+  // Picker & Podium
+  window.openPicker = () => { document.getElementById('pickerModal').classList.add('open'); spinPicker(); };
+  window.spinPicker = () => {
+    const list = getClassStudents();
+    if (!list.length) return;
+    let ticks = 0;
+    const iv = setInterval(() => {
+      const r = list[Math.floor(Math.random() * list.length)];
+      document.getElementById('pickedAvatar').textContent = r.avatar || '⭐';
+      document.getElementById('pickedName').textContent = r.full_name;
+      document.getElementById('pickedPts').textContent = `Points: ${r.points}`;
+      pickedStudentId = r.id;
+      if (++ticks > 12) { clearInterval(iv); playPlusSound(); }
+    }, 75);
+  };
+  window.awardPicked = async (delta, reason) => {
+    if (!pickedStudentId) return;
+    await applyPoints(pickedStudentId, delta, reason);
+    const s = students.find(x => x.id === pickedStudentId);
+    if (s) document.getElementById('pickedPts').textContent = `Points: ${s.points}`;
+    launchConfetti(60);
+  };
 
-    function subscribeRealtime() {
-      sb.channel("starboard-live")
-        .on("postgres_changes", { event: "*", schema: "public", table: "students" }, (payload) => {
-          const row = payload.new;
-          if (payload.eventType === "DELETE") {
-            students = students.filter(s => s.id !== payload.old.id);
-          } else if (row) {
-            const prev = students.find(s => s.id === row.id);
-            const diff = prev ? row.points - prev.points : row.points;
-            students = students.some(s => s.id === row.id)
-              ? students.map(s => s.id === row.id ? row : s)
-              : [...students, row];
-            populateClasses();
-            render(row.id);
-            if (diff > 0) {
-              playChime(true);
-              confetti({ particleCount: 55, spread: 65, origin: { y: 0.7 } });
-              showToast(`🎉 ${row.full_name} (+${diff} pts)`);
-            } else if (diff < 0) {
-              playChime(false);
-              showToast(`⚠️ ${row.full_name} (${diff} pts)`);
-            }
-          }
-        })
-        .subscribe((status) => {
-          rtStatus.textContent = status === "SUBSCRIBED" ? "🟢 Live" : status;
-        });
-    }
+  window.openPodium = () => {
+    const sorted = getSorted();
+    document.getElementById('podiumClassLabel').textContent = currentClass;
+    const [first, second, third] = [
+      sorted[0] || { full_name: '-', points: 0, avatar: '👑' },
+      sorted[1] || { full_name: '-', points: 0, avatar: '⭐' },
+      sorted[2] || { full_name: '-', points: 0, avatar: '🎯' }
+    ];
+    document.getElementById('podiumArea').innerHTML = `
+      <div class="podium-col p2"><div style="font-size:2.2rem;">${second.avatar}</div><div class="podium-name">${second.full_name.split(' ').slice(0,2).join(' ')}</div><div class="podium-pts">${second.points} pts</div><div class="podium-block">2nd</div></div>
+      <div class="podium-col p1"><div style="font-size:2.8rem;">👑 ${first.avatar}</div><div class="podium-name">${first.full_name.split(' ').slice(0,2).join(' ')}</div><div class="podium-pts">${first.points} pts</div><div class="podium-block">1st</div></div>
+      <div class="podium-col p3"><div style="font-size:2.2rem;">${third.avatar}</div><div class="podium-name">${third.full_name.split(' ').slice(0,2).join(' ')}</div><div class="podium-pts">${third.points} pts</div><div class="podium-block">3rd</div></div>
+    `;
+    document.getElementById('podiumModal').classList.add('open');
+    playWinSound(); launchConfetti(140);
+  };
 
-    loadStudents();
-    subscribeRealtime();
-  </script>
+  window.openLog = async (studentId) => {
+    const s = students.find(x => x.id === studentId);
+    if (!s) return;
+    document.getElementById('logStudentTitle').textContent = `${s.avatar || '⭐'} ${s.full_name}`;
+    const { data } = await supabase
+      .from('point_events')
+      .select('delta, reason, created_at')
+      .eq('student_id', studentId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+    const list = document.getElementById('logList');
+    list.innerHTML = (!data || !data.length)
+      ? '<p style="text-align:center;color:var(--muted);padding:16px;">No recent activity.</p>'
+      : data.map(e => `<div class="log-item"><span><strong>${e.delta > 0 ? '+' : ''}${e.delta}</strong> — ${e.reason || ''}</span><span style="color:var(--muted);font-size:0.78rem;">${new Date(e.created_at).toLocaleString()}</span></div>`).join('');
+    document.getElementById('logModal').classList.add('open');
+  };
+
+  // Realtime subscription
+  supabase.channel('smartboard-live')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async (payload) => {
+      await refreshStudents();
+      const id = payload.new?.id;
+      if (id) {
+        const el = document.querySelector(`.student-card[data-id="${id}"]`);
+        if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 900); }
+      }
+      if (payload.new && payload.old && payload.new.points > payload.old.points) {
+        playPlusSound();
+      }
+    })
+    .subscribe();
+
+  updateLockUI();
+  refreshStudents();
+</script>
 </body>
 </html>
