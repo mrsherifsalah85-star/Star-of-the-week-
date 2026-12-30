@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Student Progress — Parent View</title>
+<style>
+  :root {
+    --bg:#f4f7fc; --card:#fff; --primary:#1d3f8f; --accent:#f59e0b;
+    --text:#1e293b; --muted:#64748b; --border:#e2e8f0; --ok:#10b981; --bad:#ef4444;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:'Segoe UI', Tahoma, sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:20px; }
+  .wrap { max-width:680px; margin:0 auto; display:grid; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:18px; box-shadow:0 4px 14px rgba(15,23,42,0.05); }
+  .hero { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .avatar { width:64px; height:64px; border-radius:18px; background:#eff6ff; display:grid; place-items:center; font-size:2.2rem; border:2px solid #bfdbfe; }
+  .name { font-size:1.4rem; font-weight:900; color:var(--primary); }
+  .meta { color:var(--muted); font-size:0.9rem; font-weight:600; margin-top:2px; }
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin-top:14px; }
+  .kpi { background:#f8fafc; border:1px solid var(--border); border-radius:14px; padding:12px; text-align:center; }
+  .kpi .v { font-size:1.6rem; font-weight:900; color:var(--primary); }
+  .kpi .l { font-size:0.78rem; color:var(--muted); font-weight:700; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .chip { background:#eff6ff; color:var(--primary); border:1px solid #bfdbfe; padding:6px 10px; border-radius:999px; font-size:0.82rem; font-weight:700; }
+  .event { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--border); font-size:0.9rem; }
+  .event:last-child { border-bottom:none; }
+  .delta-pos { color:#047857; font-weight:900; }
+  .delta-neg { color:#b91c1c; font-weight:900; }
+  .msg { text-align:center; color:var(--muted); font-weight:700; padding:24px; }
+  .auth-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  input, button { padding:10px 12px; border-radius:10px; border:1px solid var(--border); font-size:0.95rem; }
+  button { background:var(--primary); color:#fff; font-weight:700; border:none; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1 style="font-size:1.15rem;color:var(--primary);">⭐ Star of the Week — Parent Progress Report</h1>
+    <div id="codeBox" class="auth-row" style="display:none;">
+      <input id="codeInput" placeholder="Enter 4-digit parent code" maxlength="8" style="flex:1;min-width:180px;">
+      <button onclick="loadReport()">View Report</button>
+    </div>
+  </div>
+
+  <div class="card" id="reportCard">
+    <div class="msg">Loading student progress...</div>
+  </div>
+</div>
+
+<script src="./supabase-config.js"></script>
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+  const cfg = window.APP_CONFIG || {};
+  const supabase = (cfg.SUPABASE_URL && (cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY))
+    ? createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY)
+    : null;
+
+  const params = new URLSearchParams(location.search);
+  const studentId = params.get('s') || params.get('student') || '';
+  const codeInput = document.getElementById('codeInput');
+  const codeBox = document.getElementById('codeBox');
+  const reportCard = document.getElementById('reportCard');
+
+  if (params.get('code')) codeInput.value = params.get('code');
+
+  window.loadReport = async function() {
+    if (!supabase) {
+      reportCard.innerHTML = '<div class="msg">Missing Supabase configuration.</div>';
+      return;
+    }
+    if (!studentId) {
+      reportCard.innerHTML = '<div class="msg">Missing student link (?s=...).</div>';
+      return;
+    }
+    const code = codeInput.value.trim();
+    const { data, error } = await supabase.rpc('get_student_parent_report', {
+      p_student_id: studentId,
+      p_parent_code: code
+    });
+
+    if (error || !data?.ok) {
+      codeBox.style.display = 'flex';
+      reportCard.innerHTML = `<div class="msg" style="color:#b91c1c;">${data?.error || error?.message || 'Unable to load report.'}</div>`;
+      return;
+    }
+
+    codeBox.style.display = 'none';
+    const s = data.student;
+    const entries = Object.entries(data.breakdown || {});
+    const events = data.events || [];
+
+    reportCard.innerHTML = `
+      <div class="hero">
+        <div class="avatar">${s.avatar}</div>
+        <div>
+          <div class="name">${s.full_name}</div>
+          <div class="meta">${s.class_name}</div>
+        </div>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi"><div class="v">${s.points}</div><div class="l">Current Points</div></div>
+        <div class="kpi"><div class="v">#${s.rank}</div><div class="l">Class Rank</div></div>
+      </div>
+
+      ${entries.length ? `<div class="chips">${entries.map(([k, v]) => `<span class="chip">${k.toUpperCase()}: ${v > 0 ? '+' : ''}${v}</span>`).join('')}</div>` : ''}
+
+      <h3 style="margin-top:18px;font-size:1rem;color:var(--primary);">Recent Activity</h3>
+      <div style="margin-top:6px;">
+        ${events.length ? events.map(e => `
+          <div class="event">
+            <div>
+              <span class="${e.delta >= 0 ? 'delta-pos' : 'delta-neg'}">${e.delta > 0 ? '+' : ''}${e.delta}</span>
+              <strong> (${e.event_type || 'class'})</strong>
+              <div style="color:var(--muted);font-size:0.82rem;">${e.note || ''}</div>
+            </div>
+            <div style="color:var(--muted);font-size:0.78rem;white-space:nowrap;">${new Date(e.created_at).toLocaleDateString()}</div>
+          </div>
+        `).join('') : '<div class="msg">No activity recorded yet.</div>'}
+      </div>
+    `;
+  };
+
+  loadReport();
+</script>
+</body>
+</html>
