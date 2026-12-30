@@ -39,6 +39,7 @@
         <select id="eventType">
           <option value="hw">Homework (hw)</option>
           <option value="cw">Classwork (cw)</option>
+          <option value="class">Class (class)</option>
           <option value="bh">Behavior (bh)</option>
           <option value="manual">Manual (manual)</option>
         </select>
@@ -73,10 +74,11 @@
 
   <script src="./supabase-config.js"></script>
   <script>
-    const cfg = window.APP_CONFIG;
+    const cfg = window.APP_CONFIG || {};
+    const apiKey = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
     const headers = {
-      "apikey": cfg.SUPABASE_PUBLISHABLE_KEY,
-      "Authorization": `Bearer ${cfg.SUPABASE_PUBLISHABLE_KEY}`,
+      "apikey": apiKey,
+      "Authorization": `Bearer ${apiKey}`,
       "Content-Type": "application/json"
     };
 
@@ -117,6 +119,26 @@
       if (t && ["hw","cw","bh","class","manual"].includes(t)) eventTypeSelect.value = t;
     }
 
+    function parseQrPayload(decodedText) {
+      const raw = (decodedText || "").trim();
+      try {
+        const obj = JSON.parse(raw);
+        if (obj && (obj.student_id || obj.id || obj.s)) {
+          return {
+            sid: obj.student_id || obj.id || obj.s,
+            et: obj.event_type || obj.type || obj.t || ""
+          };
+        }
+      } catch {}
+      try {
+        const url = raw.startsWith("http") ? new URL(raw) : new URL(raw, location.origin);
+        const sid = url.searchParams.get("s") || url.searchParams.get("student") || url.searchParams.get("id");
+        const et = url.searchParams.get("type") || url.searchParams.get("t") || "";
+        if (sid) return { sid, et };
+      } catch {}
+      return { sid: raw, et: "" };
+    }
+
     async function sendPoints(delta) {
       const pin = pinInput.value.trim();
       const studentId = studentSelect.value;
@@ -128,7 +150,7 @@
 
       setStatus("Sending...", "");
       try {
-        const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/${cfg.RPC_NAME}`, {
+        const res = await fetch(`${cfg.SUPABASE_URL}/rest/v1/rpc/${cfg.RPC_NAME || "apply_points_with_pin"}`, {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -151,26 +173,44 @@
     }
 
     let scanner = null;
+    let lastScanText = "";
+    let lastScanAt = 0;
+
     async function startCamera() {
       if (scanner) return;
       scanner = new Html5Qrcode("reader");
       try {
         await scanner.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 240, height: 240 } },
+          {
+            fps: 12,
+            qrbox: (vw, vh) => {
+              const size = Math.max(220, Math.min(vw, vh) * 0.72);
+              return { width: size, height: size };
+            },
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+          },
           (decodedText) => {
-            try {
-              const url = decodedText.startsWith("http") ? new URL(decodedText) : new URL(decodedText, location.origin);
-              const sid = url.searchParams.get("s") || url.searchParams.get("student") || decodedText;
-              const et = url.searchParams.get("type") || url.searchParams.get("t");
-              if ([...studentSelect.options].some(o => o.value === sid)) studentSelect.value = sid;
-              if (et && ["hw","cw","bh","class","manual"].includes(et)) eventTypeSelect.value = et;
-              setStatus(`Scanned ${eventTypeSelect.value.toUpperCase()} — tap +1 / +2 / +3`, "ok");
-            } catch {
-              setStatus("QR read: " + decodedText, "");
+            const now = Date.now();
+            if (decodedText === lastScanText && now - lastScanAt < 2000) return;
+            lastScanText = decodedText;
+            lastScanAt = now;
+
+            const { sid, et } = parseQrPayload(decodedText);
+            const matched = [...studentSelect.options].find(o => o.value === sid);
+            if (et && ["hw","cw","bh","class","manual"].includes(et)) {
+              eventTypeSelect.value = et;
+            }
+            if (matched) {
+              studentSelect.value = matched.value;
+              if (navigator.vibrate) navigator.vibrate(80);
+              setStatus(`Scanned: ${matched.textContent} (${eventTypeSelect.value.toUpperCase()}) — tap +1/+2/+3`, "ok");
+            } else {
+              setStatus("QR read (no matching student): " + decodedText, "err");
             }
           }
         );
+        setStatus("Camera started. Point at a QR code.", "");
       } catch (e) {
         setStatus("Camera error: " + e.message, "err");
       }
