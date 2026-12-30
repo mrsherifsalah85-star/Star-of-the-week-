@@ -156,6 +156,12 @@
   }
   .mini-link { background: none; border: none; color: var(--primary); font-weight: 700; cursor: pointer; font-size: 0.76rem; }
 
+  .empty-state {
+    grid-column: 1 / -1; background: #fff; border: 2px dashed var(--border);
+    border-radius: 16px; padding: 28px 18px; text-align: center; color: var(--muted);
+    font-weight: 600;
+  }
+
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(15,23,42,0.62);
     display: none; align-items: center; justify-content: center; z-index: 300; padding: 16px;
@@ -326,14 +332,22 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="./supabase-config.js"></script>
 <script type="module">
   import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-  import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const cfg = window.APP_CONFIG || {};
+  const SUPABASE_URL = cfg.SUPABASE_URL;
+  const SUPABASE_KEY = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
+  const RPC_NAME = cfg.RPC_NAME || 'apply_points_with_pin';
+  const CONFIG_CLASSES = Array.isArray(cfg.CLASSES) ? cfg.CLASSES : [];
+
+  const supabase = (SUPABASE_URL && SUPABASE_KEY)
+    ? createClient(SUPABASE_URL, SUPABASE_KEY)
+    : null;
 
   let students = [];
-  let currentClass = '';
+  let currentClass = CONFIG_CLASSES[0] || '';
   let isLocked = true;
   let teacherPinSession = '';
   let pinBuffer = '';
@@ -450,10 +464,16 @@
       document.getElementById('pinError').textContent = 'Enter 4 digits.';
       return;
     }
-    // Verify PIN against Supabase RPC using a 0-point no-op or test student
+    if (!supabase) {
+      document.getElementById('pinError').textContent = 'Missing Supabase config.';
+      return;
+    }
     const sample = students[0];
-    if (!sample) return;
-    const { error } = await supabase.rpc('apply_points_with_pin', {
+    if (!sample) {
+      document.getElementById('pinError').textContent = 'No students loaded yet.';
+      return;
+    }
+    const { error } = await supabase.rpc(RPC_NAME, {
       p_pin: pinBuffer,
       p_student_id: sample.id,
       p_delta: 0,
@@ -485,22 +505,33 @@
 
   // Data loading & Realtime
   window.refreshStudents = async () => {
+    if (!supabase) {
+      setLive(false, 'Config error');
+      renderAll();
+      return;
+    }
     const { data, error } = await supabase
       .from('students')
       .select('id, class_name, full_name, avatar, points')
       .order('class_name').order('full_name');
     if (error) {
       setLive(false, 'Load error');
+      renderAll();
       return;
     }
     students = data || [];
-    const classes = [...new Set(students.map(s => s.class_name))];
+    const classes = getAvailableClasses();
     if (!currentClass || !classes.includes(currentClass)) {
       currentClass = classes[0] || '';
     }
     setLive(true, 'Live');
     renderAll();
   };
+
+  function getAvailableClasses() {
+    const dbClasses = [...new Set(students.map(s => s.class_name).filter(Boolean))];
+    return dbClasses.length ? dbClasses : CONFIG_CLASSES;
+  }
 
   function getClassStudents() {
     return students.filter(s => s.class_name === currentClass);
@@ -511,7 +542,7 @@
 
   function renderTabs() {
     const wrap = document.getElementById('classTabs');
-    const classes = [...new Set(students.map(s => s.class_name))];
+    const classes = getAvailableClasses();
     wrap.innerHTML = '';
     classes.forEach(cls => {
       const count = students.filter(s => s.class_name === cls).length;
@@ -541,44 +572,49 @@
     sorted.forEach((s, i) => rankMap[s.id] = i + 1);
 
     grid.innerHTML = '';
-    getClassStudents()
-      .filter(s => s.full_name.toLowerCase().includes(q))
-      .forEach(s => {
-        const rank = rankMap[s.id];
-        const isTop = s.points > 0 && rank <= 3;
-        const crown = s.points > 0 ? (rank === 1 ? '👑 ' : rank === 2 ? '🥈 ' : rank === 3 ? '🥉 ' : '') : '';
-        const card = document.createElement('div');
-        card.className = 'student-card' + (isTop ? ` top-${rank}` : '');
-        card.dataset.id = s.id;
-        card.innerHTML = `
-          <div class="card-top">
-            <div class="avatar">${s.avatar || '⭐'}</div>
-            <div class="student-info">
-              <div class="student-name">${crown}${s.full_name}</div>
-              <div class="student-rank">Rank #${rank}</div>
-            </div>
-            <div class="points-badge ${s.points < 0 ? 'neg' : ''}">${s.points}</div>
+    const filtered = getClassStudents().filter(s => s.full_name.toLowerCase().includes(q));
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="empty-state">No students found for <strong>${currentClass || 'this class'}</strong>. Check Supabase <code>students</code> table or click Sync.</div>`;
+      return;
+    }
+
+    filtered.forEach(s => {
+      const rank = rankMap[s.id];
+      const isTop = s.points > 0 && rank <= 3;
+      const crown = s.points > 0 ? (rank === 1 ? '👑 ' : rank === 2 ? '🥈 ' : rank === 3 ? '🥉 ' : '') : '';
+      const card = document.createElement('div');
+      card.className = 'student-card' + (isTop ? ` top-${rank}` : '');
+      card.dataset.id = s.id;
+      card.innerHTML = `
+        <div class="card-top">
+          <div class="avatar">${s.avatar || '⭐'}</div>
+          <div class="student-info">
+            <div class="student-name">${crown}${s.full_name}</div>
+            <div class="student-rank">Rank #${rank}</div>
           </div>
-          <div class="quick-actions">
-            <button class="q-btn q-p1" onclick="applyPoints('${s.id}', 1, 'Focus / Try')">+1</button>
-            <button class="q-btn q-p2" onclick="applyPoints('${s.id}', 2, 'HW / Answer')">+2</button>
-            <button class="q-btn q-p3" onclick="applyPoints('${s.id}', 3, 'Super Star')">+3</button>
-            <button class="q-btn q-m1" onclick="applyPoints('${s.id}', -1, 'Behavior')">-1</button>
-          </div>
-          <div class="card-footer">
-            <span>${s.class_name}</span>
-            <button class="mini-link" onclick="openLog('${s.id}')">History</button>
-          </div>
-        `;
-        grid.appendChild(card);
-      });
+          <div class="points-badge ${s.points < 0 ? 'neg' : ''}">${s.points}</div>
+        </div>
+        <div class="quick-actions">
+          <button class="q-btn q-p1" onclick="applyPoints('${s.id}', 1, 'Focus / Try')">+1</button>
+          <button class="q-btn q-p2" onclick="applyPoints('${s.id}', 2, 'HW / Answer')">+2</button>
+          <button class="q-btn q-p3" onclick="applyPoints('${s.id}', 3, 'Super Star')">+3</button>
+          <button class="q-btn q-m1" onclick="applyPoints('${s.id}', -1, 'Behavior')">-1</button>
+        </div>
+        <div class="card-footer">
+          <span>${s.class_name}</span>
+          <button class="mini-link" onclick="openLog('${s.id}')">History</button>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
   };
 
   function renderAll() { renderTabs(); renderStats(); renderGrid(); }
 
   window.applyPoints = async (studentId, delta, reason) => {
     requireTeacherPin(async () => {
-      const { error } = await supabase.rpc('apply_points_with_pin', {
+      if (!supabase) return;
+      const { error } = await supabase.rpc(RPC_NAME, {
         p_pin: teacherPinSession,
         p_student_id: studentId,
         p_delta: delta,
@@ -637,7 +673,7 @@
 
   window.openLog = async (studentId) => {
     const s = students.find(x => x.id === studentId);
-    if (!s) return;
+    if (!s || !supabase) return;
     document.getElementById('logStudentTitle').textContent = `${s.avatar || '⭐'} ${s.full_name}`;
     const { data } = await supabase
       .from('point_events')
@@ -653,19 +689,23 @@
   };
 
   // Realtime subscription
-  supabase.channel('smartboard-live')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async (payload) => {
-      await refreshStudents();
-      const id = payload.new?.id;
-      if (id) {
-        const el = document.querySelector(`.student-card[data-id="${id}"]`);
-        if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 900); }
-      }
-      if (payload.new && payload.old && payload.new.points > payload.old.points) {
-        playPlusSound();
-      }
-    })
-    .subscribe();
+  if (supabase) {
+    supabase.channel('smartboard-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async (payload) => {
+        await refreshStudents();
+        const id = payload.new?.id;
+        if (id) {
+          const el = document.querySelector(`.student-card[data-id="${id}"]`);
+          if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 900); }
+        }
+        if (payload.new && payload.old && payload.new.points > payload.old.points) {
+          playPlusSound();
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setLive(true, 'Live');
+      });
+  }
 
   updateLockUI();
   refreshStudents();
