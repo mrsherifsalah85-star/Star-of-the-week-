@@ -48,6 +48,7 @@
     padding: 2px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
   }
   .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
+  .live-pill.err { background: rgba(239,68,68,0.28); border-color: rgba(254,202,202,0.55); }
   .live-pill.err .live-dot { background: #f87171; }
 
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -205,6 +206,7 @@
     position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(80px);
     background: #0f172a; color: #fff; padding: 12px 22px; border-radius: 99px;
     font-weight: 700; font-size: 0.95rem; z-index: 400; opacity: 0; transition: all 0.25s ease;
+    max-width: 92vw; text-align: center;
   }
   .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
   #confetti-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 500; }
@@ -419,7 +421,7 @@
   function showToast(msg) {
     const t = document.getElementById('toast');
     t.textContent = msg; t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2400);
+    setTimeout(() => t.classList.remove('show'), 3600);
   }
   window.closeModal = (id) => document.getElementById(id).classList.remove('open');
 
@@ -506,6 +508,7 @@
   // Data loading & Realtime
   window.refreshStudents = async () => {
     if (!supabase) {
+      window.__dbErr = 'Missing Supabase config';
       setLive(false, 'Config error');
       renderAll();
       return;
@@ -515,10 +518,13 @@
       .select('id, class_name, full_name, avatar, points')
       .order('class_name').order('full_name');
     if (error) {
-      setLive(false, 'Load error');
+      window.__dbErr = error.message || 'DB Error';
+      setLive(false, 'DB Err');
+      showToast('DB Error: ' + window.__dbErr);
       renderAll();
       return;
     }
+    window.__dbErr = '';
     students = data || [];
     const classes = getAvailableClasses();
     if (!currentClass || !classes.includes(currentClass)) {
@@ -574,7 +580,8 @@
     grid.innerHTML = '';
     const filtered = getClassStudents().filter(s => s.full_name.toLowerCase().includes(q));
     if (!filtered.length) {
-      grid.innerHTML = `<div class="empty-state">No students found for <strong>${currentClass || 'this class'}</strong>. Check Supabase <code>students</code> table or click Sync.</div>`;
+      const errNote = window.__dbErr ? `<br><small style="color:#b91c1c;">${window.__dbErr}</small>` : '';
+      grid.innerHTML = `<div class="empty-state">No students found for <strong>${currentClass || 'this class'}</strong>. Check Supabase <code>students</code> table or click Sync.${errNote}</div>`;
       return;
     }
 
@@ -703,7 +710,7 @@
         }
       })
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') setLive(true, 'Live');
+        if (status === 'SUBSCRIBED' && !window.__dbErr) setLive(true, 'Live');
       });
   }
 
