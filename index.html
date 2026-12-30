@@ -812,6 +812,13 @@
           }
         }, 75);
       })
+      .on('broadcast', { event: 'close_picker' }, () => {
+        if (remoteSpinInterval) {
+          clearInterval(remoteSpinInterval);
+          remoteSpinInterval = null;
+        }
+        closeModal('pickerModal');
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED' && !window.__dbErr) setLive(true, 'Live');
       });
