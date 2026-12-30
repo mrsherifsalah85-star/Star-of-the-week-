@@ -1,0 +1,37 @@
+name: Backup Supabase Points
+
+on:
+  schedule:
+    - cron: '0 13 * * 4' # كل خميس 13:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Export tables from Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p backups
+          DATE=$(date -u +%F)
+          curl -sS -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+               -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+               "$SUPABASE_URL/rest/v1/students?select=*&order=class_name,full_name" \
+               -o "backups/students-$DATE.json"
+          curl -sS -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+               -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+               "$SUPABASE_URL/rest/v1/point_events?select=*&order=created_at.desc&limit=2000" \
+               -o "backups/events-$DATE.json"
+      - name: Commit backup to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add backups/
+          git diff --staged --quiet || git commit -m "chore: backup Supabase points $(date -u +%F)"
+          git push
