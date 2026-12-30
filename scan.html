@@ -19,7 +19,7 @@
     button { cursor:pointer; font-weight:700; border:none; }
     .btn-primary { background:var(--accent); color:#052e16; }
     .btn-secondary { background:#334155; color:var(--text); }
-    #reader { width:100%; border-radius:12px; overflow:hidden; background:#000; }
+    #reader { width:100%; min-height:220px; border-radius:12px; overflow:hidden; background:#000; }
     .status { padding:10px; border-radius:10px; background:#0f172a; font-size:14px; min-height:42px; }
     .ok { border:1px solid #22c55e; color:#86efac; }
     .err { border:1px solid #ef4444; color:#fca5a5; }
@@ -69,6 +69,12 @@
     </div>
 
     <div id="reader"></div>
+
+    <div>
+      <label>Fallback: Scan QR from Image / Screenshot</label>
+      <input type="file" id="qrFileInput" accept="image/*" />
+    </div>
+
     <div id="status" class="status">Loading students...</div>
   </div>
 
@@ -87,6 +93,7 @@
     const eventTypeSelect = document.getElementById("eventType");
     const noteInput = document.getElementById("note");
     const statusEl = document.getElementById("status");
+    const qrFileInput = document.getElementById("qrFileInput");
 
     pinInput.value = localStorage.getItem("teacher_pin_cache") || "";
     pinInput.addEventListener("input", () => localStorage.setItem("teacher_pin_cache", pinInput.value));
@@ -139,6 +146,21 @@
       return { sid: raw, et: "" };
     }
 
+    function applyDecodedQr(decodedText, sourceLabel = "Camera") {
+      const { sid, et } = parseQrPayload(decodedText);
+      const matched = [...studentSelect.options].find(o => o.value === sid);
+      if (et && ["hw","cw","bh","class","manual"].includes(et)) {
+        eventTypeSelect.value = et;
+      }
+      if (matched) {
+        studentSelect.value = matched.value;
+        if (navigator.vibrate) navigator.vibrate(80);
+        setStatus(`${sourceLabel} scanned: ${matched.textContent} (${eventTypeSelect.value.toUpperCase()}) — tap +1/+2/+3`, "ok");
+      } else {
+        setStatus(`${sourceLabel} read (no matching student): ${decodedText}`, "err");
+      }
+    }
+
     async function sendPoints(delta) {
       const pin = pinInput.value.trim();
       const studentId = studentSelect.value;
@@ -181,48 +203,50 @@
       scanner = new Html5Qrcode("reader");
       try {
         await scanner.start(
-          { facingMode: "environment" },
           {
-            fps: 12,
-            qrbox: (vw, vh) => {
-              const size = Math.max(220, Math.min(vw, vh) * 0.72);
-              return { width: size, height: size };
-            },
-            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+            facingMode: { ideal: "environment" },
+            focusMode: "continuous"
           },
+          { fps: 10, qrbox: 250 },
           (decodedText) => {
             const now = Date.now();
             if (decodedText === lastScanText && now - lastScanAt < 2000) return;
             lastScanText = decodedText;
             lastScanAt = now;
-
-            const { sid, et } = parseQrPayload(decodedText);
-            const matched = [...studentSelect.options].find(o => o.value === sid);
-            if (et && ["hw","cw","bh","class","manual"].includes(et)) {
-              eventTypeSelect.value = et;
-            }
-            if (matched) {
-              studentSelect.value = matched.value;
-              if (navigator.vibrate) navigator.vibrate(80);
-              setStatus(`Scanned: ${matched.textContent} (${eventTypeSelect.value.toUpperCase()}) — tap +1/+2/+3`, "ok");
-            } else {
-              setStatus("QR read (no matching student): " + decodedText, "err");
-            }
+            applyDecodedQr(decodedText, "Camera");
           }
         );
         setStatus("Camera started. Point at a QR code.", "");
       } catch (e) {
+        scanner = null;
         setStatus("Camera error: " + e.message, "err");
       }
     }
 
     async function stopCamera() {
       if (!scanner) return;
-      await scanner.stop();
-      await scanner.clear();
+      try {
+        await scanner.stop();
+        await scanner.clear();
+      } catch {}
       scanner = null;
       setStatus("Camera stopped.", "");
     }
+
+    qrFileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const tempScanner = new Html5Qrcode("reader");
+      try {
+        const decodedText = await tempScanner.scanFile(file, true);
+        applyDecodedQr(decodedText, "Image");
+      } catch (err) {
+        setStatus("Image scan failed: " + err, "err");
+      } finally {
+        await tempScanner.clear().catch(() => {});
+        qrFileInput.value = "";
+      }
+    });
 
     loadStudents();
   </script>
