@@ -63,6 +63,7 @@
   .btn-white { background: rgba(255,255,255,0.95); color: var(--primary-dark); }
   .btn-ghost { background: rgba(255,255,255,0.16); color: #fff; border: 1px solid rgba(255,255,255,0.28); }
   .btn-danger { background: var(--danger); color: #fff; }
+  .btn-dark-danger { background: #991b1b; color: #fff; }
   .btn-primary { background: var(--primary); color: #fff; }
   .btn-lock { background: #dc2626; color: #fff; }
   .btn-unlock { background: #10b981; color: #fff; }
@@ -243,6 +244,7 @@
       <button class="btn btn-ghost" onclick="toggleSound()" id="soundBtn">🔊 Sound ON</button>
       <a class="btn btn-ghost" href="scan.html">📷 Scanner</a>
       <a class="btn btn-ghost" href="qr-sheet.html">🖨️ QR Sheet</a>
+      <a class="btn btn-ghost" href="parent-links.html">🔗 Parent Links</a>
       <button class="btn btn-lock" id="lockToggleBtn" onclick="handleLockButton()">🔒 Locked</button>
     </div>
   </div>
@@ -258,6 +260,7 @@
     <input type="text" id="searchInput" placeholder="Search student..." oninput="renderGrid()">
     <button class="btn btn-primary teacher-only-action" onclick="refreshStudents()">↻ Sync</button>
     <button class="btn btn-danger teacher-only-action" onclick="openResetModal()">🔄 Reset Class</button>
+    <button class="btn btn-dark-danger teacher-only-action" onclick="openWipeResetModal()">🧹 Weekly Wipe</button>
   </div>
 </div>
 
@@ -270,18 +273,34 @@
 
 <div class="grid" id="studentGrid"></div>
 
-<!-- Reset Class Modal -->
+<!-- Reset Class Modal (keeps history + logs reset event) -->
 <div class="modal-backdrop" id="resetModal">
   <div class="modal" style="max-width:410px;">
     <h2>🔄 Reset Class Points</h2>
     <p style="color:var(--muted);font-size:0.92rem;margin-top:6px;">
-      This will reset all points to <strong>0</strong> for <strong id="resetClassName">-</strong> only.
+      This will reset all points to <strong>0</strong> for <strong id="resetClassName">-</strong> only (keeps history).
     </p>
     <input type="text" id="resetConfirmInput" class="confirm-input" placeholder="Type RESET to confirm" autocomplete="off">
     <div id="resetError" style="color:var(--danger);font-weight:700;font-size:0.88rem;min-height:20px;margin-bottom:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:center;">
       <button class="btn btn-danger" onclick="confirmResetClass()">Reset Now</button>
       <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('resetModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Weekly Wipe Modal (resets points + deletes class history) -->
+<div class="modal-backdrop" id="wipeResetModal">
+  <div class="modal" style="max-width:420px;">
+    <h2>🧹 Weekly Wipe & Reset</h2>
+    <p style="color:var(--muted);font-size:0.92rem;margin-top:6px;">
+      This will reset points to <strong>0</strong> AND delete activity history for <strong id="wipeClassName">-</strong>.
+    </p>
+    <input type="text" id="wipeConfirmInput" class="confirm-input" placeholder="Type RESET to confirm" autocomplete="off">
+    <div id="wipeError" style="color:var(--danger);font-weight:700;font-size:0.88rem;min-height:20px;margin-bottom:8px;"></div>
+    <div style="display:flex;gap:8px;justify-content:center;">
+      <button class="btn btn-dark-danger" onclick="confirmWipeResetClass()">Wipe & Reset</button>
+      <button class="btn btn-ghost" style="color:var(--text);border-color:var(--border);" onclick="closeModal('wipeResetModal')">Cancel</button>
     </div>
   </div>
 </div>
@@ -367,6 +386,7 @@
   const SUPABASE_KEY = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
   const RPC_NAME = cfg.RPC_NAME || 'apply_points_with_pin';
   const RESET_RPC_NAME = cfg.RESET_RPC_NAME || 'reset_class_points_with_pin';
+  const WIPE_RPC_NAME = cfg.WIPE_RPC_NAME || 'wipe_and_reset_class_with_pin';
   const CONFIG_CLASSES = Array.isArray(cfg.CLASSES) ? cfg.CLASSES : [];
 
   const supabase = (SUPABASE_URL && SUPABASE_KEY)
@@ -547,7 +567,7 @@
     openPinModal();
   }
 
-  // Reset Class (PIN-protected RPC + RESET confirmation)
+  // Reset Class (PIN-protected RPC + RESET confirmation, keeps history)
   window.openResetModal = () => {
     if (!currentClass) {
       showToast('Select a class first.');
@@ -590,6 +610,51 @@
     closeModal('resetModal');
     playMinusSound();
     showToast(`🔄 Reset ${affected ?? 0} students in ${currentClass}`);
+    await refreshStudents();
+  };
+
+  // Weekly Wipe & Reset (PIN-protected RPC + RESET confirmation, wipes class history)
+  window.openWipeResetModal = () => {
+    if (!currentClass) {
+      showToast('Select a class first.');
+      return;
+    }
+    requireTeacherPin(() => {
+      document.getElementById('wipeClassName').textContent = currentClass;
+      document.getElementById('wipeConfirmInput').value = '';
+      document.getElementById('wipeError').textContent = '';
+      document.getElementById('wipeResetModal').classList.add('open');
+    });
+  };
+
+  window.confirmWipeResetClass = async () => {
+    const typed = document.getElementById('wipeConfirmInput').value.trim();
+    const errEl = document.getElementById('wipeError');
+    if (typed !== 'RESET') {
+      errEl.textContent = 'Type RESET exactly to confirm.';
+      return;
+    }
+    if (!supabase || !teacherPinSession) {
+      errEl.textContent = 'Teacher PIN session missing.';
+      return;
+    }
+
+    const { data: affected, error } = await supabase.rpc(WIPE_RPC_NAME, {
+      p_pin: teacherPinSession,
+      p_class_name: currentClass
+    });
+
+    if (error) {
+      isLocked = true;
+      teacherPinSession = '';
+      updateLockUI();
+      errEl.textContent = error.message || 'Wipe rejected by server.';
+      return;
+    }
+
+    closeModal('wipeResetModal');
+    playMinusSound();
+    showToast(`🧹 Wiped & reset ${affected ?? 0} students in ${currentClass}`);
     await refreshStudents();
   };
 
