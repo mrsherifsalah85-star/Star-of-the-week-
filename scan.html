@@ -355,29 +355,62 @@
     let lastScanText = "";
     let lastScanAt = 0;
 
+    function formatCameraError(err) {
+      if (!err) return "Permission denied or camera unavailable";
+      if (typeof err === "string") return err;
+      return err.message || err.name || JSON.stringify(err) || "Unknown camera error";
+    }
+
     window.startCamera = async function() {
       if (scanner) return;
-      scanner = new Html5Qrcode("reader");
-      try {
-        await scanner.start(
-          {
-            facingMode: { ideal: "environment" },
-            focusMode: "continuous"
-          },
-          { fps: 10, qrbox: 250 },
-          (decodedText) => {
-            const now = Date.now();
-            if (decodedText === lastScanText && now - lastScanAt < 2000) return;
-            lastScanText = decodedText;
-            lastScanAt = now;
-            applyDecodedQr(decodedText, "Camera");
-          }
-        );
-        setStatus("Camera started. Point at a QR code.", "");
-      } catch (e) {
-        scanner = null;
-        setStatus("Camera error: " + e.message, "err");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return setStatus("Camera error: HTTPS or browser camera API required.", "err");
       }
+
+      const config = { fps: 10, qrbox: { width: 220, height: 220 } };
+      const onScan = (decodedText) => {
+        const now = Date.now();
+        if (decodedText === lastScanText && now - lastScanAt < 2000) return;
+        lastScanText = decodedText;
+        lastScanAt = now;
+        applyDecodedQr(decodedText, "Camera");
+      };
+
+      const candidates = [
+        { facingMode: "environment" },
+        { facingMode: "user" }
+      ];
+
+      let lastErr = null;
+      for (const constraint of candidates) {
+        scanner = new Html5Qrcode("reader");
+        try {
+          await scanner.start(constraint, config, onScan);
+          setStatus("Camera started. Point at a QR code.", "ok");
+          return;
+        } catch (e) {
+          lastErr = e;
+          await scanner.clear().catch(() => {});
+          scanner = null;
+        }
+      }
+
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        if (cameras && cameras.length) {
+          const backCam = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[0];
+          scanner = new Html5Qrcode("reader");
+          await scanner.start(backCam.id, config, onScan);
+          setStatus(`Camera started (${backCam.label || "Camera"}).`, "ok");
+          return;
+        }
+      } catch (e) {
+        lastErr = e;
+        await scanner?.clear().catch(() => {});
+        scanner = null;
+      }
+
+      setStatus("Camera error: " + formatCameraError(lastErr), "err");
     };
 
     window.stopCamera = async function() {
@@ -398,7 +431,7 @@
         const decodedText = await tempScanner.scanFile(file, true);
         applyDecodedQr(decodedText, "Image");
       } catch (err) {
-        setStatus("Image scan failed: " + err, "err");
+        setStatus("Image scan failed: " + formatCameraError(err), "err");
       } finally {
         await tempScanner.clear().catch(() => {});
         qrFileInput.value = "";
