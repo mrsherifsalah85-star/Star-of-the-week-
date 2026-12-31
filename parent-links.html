@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parent Links Generator — Teacher</title>
+<style>
+  :root {
+    --bg:#0f172a; --card:#1e293b; --row:#0f172a; --text:#f8fafc;
+    --muted:#94a3b8; --accent:#22c55e; --amber:#f59e0b; --border:#334155;
+  }
+  * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); padding:16px; }
+  .wrap { max-width:920px; margin:0 auto; display:grid; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; display:grid; gap:12px; }
+  h1 { margin:0; font-size:1.25rem; }
+  .sub { color:var(--muted); font-size:0.88rem; }
+  .controls { display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:10px; align-items:end; }
+  @media (max-width:720px) { .controls { grid-template-columns:1fr; } }
+  label { display:block; font-size:0.78rem; color:var(--muted); margin-bottom:4px; }
+  input, select, button {
+    padding:10px 12px; border-radius:10px; border:1px solid var(--border);
+    font-size:0.92rem; background:var(--row); color:var(--text); width:100%;
+  }
+  button { cursor:pointer; font-weight:700; border:none; }
+  .btn-green { background:var(--accent); color:#052e16; }
+  .btn-amber { background:var(--amber); color:#1e293b; }
+  .btn-ghost { background:#334155; color:var(--text); }
+  .list { display:grid; gap:8px; }
+  .item {
+    background:var(--row); border:1px solid var(--border); border-radius:12px;
+    padding:12px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+  }
+  .name { font-weight:800; font-size:0.98rem; }
+  .meta { color:var(--muted); font-size:0.82rem; margin-top:2px; }
+  .code-pill {
+    display:inline-block; background:#1e293b; border:1px solid #475569;
+    padding:2px 8px; border-radius:999px; font-weight:800; color:#fde68a; margin-left:6px;
+  }
+  .actions { display:flex; flex-wrap:wrap; gap:6px; }
+  .actions button, .actions a {
+    width:auto; padding:8px 11px; font-size:0.82rem; text-decoration:none; border-radius:9px;
+  }
+  .toast {
+    position:fixed; bottom:18px; left:50%; transform:translateX(-50%);
+    background:#22c55e; color:#052e16; font-weight:800; padding:10px 18px;
+    border-radius:999px; display:none; z-index:99;
+  }
+  .toast.show { display:block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div>
+        <h1>🔗 Parent Progress Links Generator</h1>
+        <div class="sub">Copy individual parent links or open pre-filled WhatsApp messages.</div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <a class="btn-ghost" style="padding:8px 12px;border-radius:10px;text-decoration:none;" href="index.html">Board</a>
+        <a class="btn-ghost" style="padding:8px 12px;border-radius:10px;text-decoration:none;" href="scan.html">Scanner</a>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div>
+        <label>Class</label>
+        <select id="classSelect"></select>
+      </div>
+      <div>
+        <label>Search Student</label>
+        <input id="searchInput" placeholder="Type name...">
+      </div>
+      <div>
+        <label>Teacher PIN (for regen code)</label>
+        <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="1234">
+      </div>
+      <button class="btn-ghost" onclick="loadStudents()">↻ Reload</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="list" class="list">Loading...</div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="./supabase-config.js"></script>
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+  const cfg = window.APP_CONFIG || {};
+  const key = cfg.SUPABASE_PUBLISHABLE_KEY || cfg.SUPABASE_ANON_KEY;
+  const supabase = (cfg.SUPABASE_URL && key) ? createClient(cfg.SUPABASE_URL, key) : null;
+
+  const classSelect = document.getElementById('classSelect');
+  const searchInput = document.getElementById('searchInput');
+  const pinInput = document.getElementById('pinInput');
+  const listEl = document.getElementById('list');
+  const toastEl = document.getElementById('toast');
+
+  pinInput.value = localStorage.getItem('teacher_pin_cache') || '';
+  pinInput.addEventListener('input', () => localStorage.setItem('teacher_pin_cache', pinInput.value));
+
+  let students = [];
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function buildParentUrl(student) {
+    const base = new URL('./parent.html', location.href);
+    base.searchParams.set('s', student.id);
+    if (student.parent_code) base.searchParams.set('code', student.parent_code);
+    return base.toString();
+  }
+
+  function buildWhatsAppUrl(student) {
+    const url = buildParentUrl(student);
+    const codeText = student.parent_code ? `\nAccess Code: ${student.parent_code}` : '';
+    const msg = `Hello Parent,\nHere is ${student.full_name}'s (${student.class_name}) live progress report:\n${url}${codeText}`;
+    return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  }
+
+  function render() {
+    const cls = classSelect.value;
+    const q = searchInput.value.trim().toLowerCase();
+    const rows = students.filter(s =>
+      (!cls || s.class_name === cls) &&
+      (!q || s.full_name.toLowerCase().includes(q))
+    );
+
+    if (!rows.length) {
+      listEl.innerHTML = '<div class="sub">No matching students.</div>';
+      return;
+    }
+
+    listEl.innerHTML = rows.map(s => {
+      const url = buildParentUrl(s);
+      const wa = buildWhatsAppUrl(s);
+      return `
+        <div class="item">
+          <div>
+            <div class="name">${s.avatar || '⭐'} ${s.full_name} <span class="code-pill">Code: ${s.parent_code || '—'}</span></div>
+            <div class="meta">${s.class_name} • ${s.points ?? 0} pts</div>
+          </div>
+          <div class="actions">
+            <button class="btn-green" onclick="copyLink('${s.id}')">Copy Link</button>
+            <a class="btn-amber" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>
+            <a class="btn-ghost" href="${url}" target="_blank" rel="noopener">Open</a>
+            <button class="btn-ghost" onclick="regenCode('${s.id}')">New Code</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.copyLink = async function(id) {
+    const s = students.find(x => x.id === id);
+    if (!s) return;
+    await navigator.clipboard.writeText(buildParentUrl(s));
+    showToast(`Copied link for ${s.full_name}`);
+  };
+
+  window.regenCode = async function(id) {
+    const pin = pinInput.value.trim();
+    if (!pin) return showToast('Enter Teacher PIN first');
+    const { data, error } = await supabase.rpc('regenerate_parent_code', {
+      p_pin: pin,
+      p_student_id: id
+    });
+    if (error) return showToast(error.message || 'Failed');
+    const s = students.find(x => x.id === id);
+    if (s) s.parent_code = data;
+    render();
+    showToast(`New code: ${data}`);
+  };
+
+  window.loadStudents = async function() {
+    if (!supabase) {
+      listEl.innerHTML = '<div class="sub">Missing Supabase config.</div>';
+      return;
+    }
+    const { data, error } = await supabase
+      .from('students')
+      .select('id, class_name, full_name, avatar, points, parent_code')
+      .order('class_name').order('full_name');
+    if (error) {
+      listEl.innerHTML = `<div class="sub">${error.message}</div>`;
+      return;
+    }
+    students = data || [];
+    const classes = [...new Set(students.map(s => s.class_name).filter(Boolean))];
+    const prev = classSelect.value;
+    classSelect.innerHTML = `<option value="">All Classes</option>` +
+      classes.map(c => `<option value="${c}">${c}</option>`).join('');
+    if (prev && classes.includes(prev)) classSelect.value = prev;
+    render();
+  };
+
+  classSelect.addEventListener('change', render);
+  searchInput.addEventListener('input', render);
+
+  loadStudents();
+</script>
+</body>
+</html>
